@@ -106,7 +106,7 @@ All of these assume streaming mode (`streaming=True`), which every Link-era piec
 
 | Goal | Code | When you hear it |
 |---|---|---|
-| Start a voice | `t.add_generator(a, quantize='bar')` (`'beat'`, `'bar'`, or N beats) | next boundary |
+| Start a voice | `t.add_generator(a, quantize='bar')` (`'beat'`, `'bar'` = `lf.quantum` beats, or an integer N beats) | next boundary |
 | Stop a voice | `t.remove_generator(a)` | immediately (buffered notes are flushed) |
 | Change a stream | `a.pitches(...)`, `a.rhythms(...)` (then `t.update_tempos()` under Link), `a.amps(.5)`, `a.pan(80)`, `a.durs(...)`, `a.pct(...)`, `a.set_stream('atck', .001)` | within `lookahead_secs` (2 s by default) |
 | Make the change land now | `t.gen()`, or `t.gen(generator=a)` for one voice | next beat |
@@ -116,7 +116,7 @@ All of these assume streaming mode (`streaming=True`), which every Link-era piec
 | Layer a variation | `a2 = a.deepcopy(); a2.pan(80); a2.randomize(); t.add_generator(a2)` | immediately |
 | Reseed random/heap streams | `a.randomize()` or `a.set_streams_to_seed(n)` | next note |
 | Fix lateness against Link | `lf.latency_offset_secs = 0.12` | immediately |
-| Change the bar length | `lf.quantum = 3` | next quantized call |
+| Change the bar length (e.g. Ableton switched to 3/4) | `lf.quantum = 3` | next `quantize='bar'` call |
 
 The short mutators (`pitches`, `rhythms`, `amps`, `pan`, `durs`, `pct`, `dist`, `index`, `instr`, `tempo`) and the `with_*` builders do the same thing. The short forms read better in a live set, and all of them return `self`, so they chain: `b.pan(10).amps(.2)`.
 

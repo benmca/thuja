@@ -87,7 +87,7 @@ python link_follower_ex.py
 
 1. Thuja connects to carabiner and prints the current BPM
 2. The generator starts playing at that tempo
-3. After 8 seconds, `gen(quantize=4)` is called — a new set of notes is queued to swap in at the next 4-beat (1-bar) boundary
+3. After 8 seconds, `gen(quantize='bar')` is called — a new set of notes is queued to swap in at the next bar boundary (`quantum` beats, 4 by default)
 4. You'll see `Swap queued at beat X` in the terminal when the swap is scheduled
 5. Change Ableton's tempo mid-performance — Thuja's rhythm streams update automatically within `lookahead_secs` (default 2s)
 
@@ -136,7 +136,8 @@ t.gen()                                        # reset all generators
 t.gen(generator=a)                             # reset only a (others keep playing)
 t.gen(generator=a, reset_streams=True)         # full restart: reset a's stream
                                                # indices, octave state, heap state
-t.gen(quantize=4)                              # queue reset at next bar boundary
+t.gen(quantize='bar')                          # queue reset at next bar (lf.quantum beats)
+t.gen(quantize=8)                              # queue reset at next 8-beat boundary
 t.gen(generator=a, quantize='bar')             # selective reset at next bar
 ```
 
@@ -150,7 +151,7 @@ t.gen(generator=a, quantize='bar')             # selective reset at next bar
 
 ## Quantum and time signature
 
-`LinkFollower(quantum=4)` tells Thuja how many beats make a bar. This is used by `quantize='bar'` to align generators with Ableton's bar downbeats.
+`LinkFollower(quantum=4)` tells Thuja how many beats make a bar. `quantize='bar'` (in both `add_generator` and `gen`) uses it to align with Ableton's bar downbeats. An integer such as `quantize=8` is always a count of beats and isn't affected by `quantum`, so use `'bar'` when you mean "next bar" in any time signature.
 
 **Important:** the Ableton Link protocol does not transmit time signature. Ableton lets you set the denominator (2, 4, 8, 16) but Link only shares tempo, beat count, and phase. The `quantum` parameter must be set manually to match your Ableton session:
 
@@ -162,9 +163,9 @@ t.gen(generator=a, quantize='bar')             # selective reset at next bar
 | 5/4 | 5 |
 | 7/8 | 7 |
 
-If quantum doesn't match Ableton's time signature, `quantize='bar'` will land on the wrong beat. `quantize='beat'` (quantum=1) is unaffected.
+If quantum doesn't match Ableton's time signature, `quantize='bar'` will land on the wrong beat. `quantize='beat'` and integer quantize values are unaffected.
 
-You can change quantum at runtime: `lf.quantum = 3`. The next `add_generator(quantize='bar')` or `gen(quantize='bar')` call will use the new value.
+You can change quantum at runtime: `lf.quantum = 3`. The next `add_generator(quantize='bar')` or `gen(quantize='bar')` call will use the new value. (Before 2026-12-11, `'bar'` was hard-coded to 4 beats and ignored `quantum`.)
 
 ---
 

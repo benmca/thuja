@@ -312,6 +312,24 @@ class TestStreamingGen(unittest.TestCase):
         self.assertAlmostEqual(t._pending_swap.target_beat, 8.0)
         self.assertIsNone(t._pending_swap.notes)   # streaming: no pre-baked notes
 
+    def test_gen_quantize_bar_uses_link_follower_quantum(self):
+        t, lf = self._make_thread(score_time=5.0)
+        lf.quantum = 3
+        t.gen(quantize='bar')
+        lf.next_boundary.assert_called_with(5.0, quantum=3)
+
+    def test_gen_quantize_bar_batch_mode_uses_link_follower_quantum(self):
+        g = _simple_generator(note_limit=4, tempo=120)
+        lf = MagicMock()
+        lf.connected = True
+        lf.quantum = 3
+        lf.next_boundary.return_value = 6.0
+        cs_mock = MagicMock()
+        cs_mock.scoreTime.return_value = 2.0
+        t = NoteGeneratorThread(g, cs_mock, MagicMock(), link_follower=lf, streaming=False)
+        t.gen(quantize='bar')
+        lf.next_boundary.assert_called_with(2.0, quantum=3)
+
     def test_gen_quantize_fires_at_target_beat(self):
         t, lf = self._make_thread(score_time=5.0)
         t._fill_buffer(5.0)
@@ -747,6 +765,7 @@ class TestMultiGenerator(unittest.TestCase):
         g1.time_limit = 10.0
         lf = MagicMock()
         lf.connected = True
+        lf.quantum = 4   # LinkFollower default (4/4)
         lf.next_boundary.return_value = 12.0
         lf.csound_time_for_beat.return_value = 6.0
         cs_mock = MagicMock()
@@ -758,6 +777,57 @@ class TestMultiGenerator(unittest.TestCase):
         t.add_generator(g2, quantize='bar')
         lf.next_boundary.assert_called_with(3.5, quantum=4)
         self.assertAlmostEqual(g2.start_time, 6.0)
+
+    def test_add_generator_quantize_bar_uses_link_follower_quantum(self):
+        # 'bar' must follow lf.quantum (e.g. 3 for a 3/4 session), not a hard-coded 4.
+        g1 = _simple_generator(note_limit=0, tempo=120)
+        g1.time_limit = 10.0
+        lf = MagicMock()
+        lf.connected = True
+        lf.quantum = 3
+        lf.next_boundary.return_value = 6.0
+        lf.csound_time_for_beat.return_value = 3.0
+        cs_mock = MagicMock()
+        cs_mock.scoreTime.return_value = 1.0
+        t = NoteGeneratorThread(g1, cs_mock, MagicMock(), link_follower=lf, streaming=True)
+        g2 = _simple_generator(note_limit=0, tempo=120)
+        g2.time_limit = 10.0
+        t.add_generator(g2, quantize='bar')
+        lf.next_boundary.assert_called_with(1.0, quantum=3)
+
+    def test_add_generator_quantize_bar_follows_live_quantum_change(self):
+        g1 = _simple_generator(note_limit=0, tempo=120)
+        g1.time_limit = 10.0
+        lf = MagicMock()
+        lf.connected = True
+        lf.quantum = 4
+        lf.next_boundary.return_value = 8.0
+        lf.csound_time_for_beat.return_value = 4.0
+        cs_mock = MagicMock()
+        cs_mock.scoreTime.return_value = 1.0
+        t = NoteGeneratorThread(g1, cs_mock, MagicMock(), link_follower=lf, streaming=True)
+        lf.quantum = 7   # changed mid-performance
+        g2 = _simple_generator(note_limit=0, tempo=120)
+        g2.time_limit = 10.0
+        t.add_generator(g2, quantize='bar')
+        lf.next_boundary.assert_called_with(1.0, quantum=7)
+
+    def test_add_generator_quantize_int_is_beats_not_bars(self):
+        # An explicit integer is a beat count and is not affected by lf.quantum.
+        g1 = _simple_generator(note_limit=0, tempo=120)
+        g1.time_limit = 10.0
+        lf = MagicMock()
+        lf.connected = True
+        lf.quantum = 3
+        lf.next_boundary.return_value = 8.0
+        lf.csound_time_for_beat.return_value = 4.0
+        cs_mock = MagicMock()
+        cs_mock.scoreTime.return_value = 1.0
+        t = NoteGeneratorThread(g1, cs_mock, MagicMock(), link_follower=lf, streaming=True)
+        g2 = _simple_generator(note_limit=0, tempo=120)
+        g2.time_limit = 10.0
+        t.add_generator(g2, quantize=8)
+        lf.next_boundary.assert_called_with(1.0, quantum=8)
 
     def test_tempo_update_applies_to_all_generators(self):
         g1 = _simple_generator(note_limit=0, tempo=120)

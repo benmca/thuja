@@ -107,9 +107,9 @@ log("Change Ableton's tempo to hear Thuja adapt.")
 
 time.sleep(8)
 
-log("Queuing note swap at next bar boundary (quantize=4)...")
+log("Queuing note swap at next bar boundary (quantize='bar')...")
 try:
-    t.gen(quantize=4)
+    t.gen(quantize='bar')
 except Exception as e:
     log("GEN ERROR: " + str(e))
     traceback.print_exc()

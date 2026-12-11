@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-11 (doc audit: moved misfiled Link/streaming coverage into Already Covered; added live-coding sharp edges)
+Last updated: 2026-12-11 (quantize='bar' follows lf.quantum; earlier: doc audit)
 
 ---
 
@@ -120,6 +120,10 @@ The following were gaps at the start of the `thuja-language` session and are now
 - `tempo_ratio`: default 1.0; applied on tempo update; composes through hierarchy; identity at 1.0
 - Multi-generator thread: accepts single or list; multiple generators interleaved; add_generator mid-run (immediate, quantize=beat, quantize=bar); remove_generator; selective gen() resets only target; tempo update applies to all with ratios
 
+**quantize='bar' follows LinkFollower.quantum (2026-12-11):**
+- `add_generator(quantize='bar')` passes `lf.quantum` (3/4 case); picks up a live `lf.quantum` change; integer quantize stays a beat count
+- `gen(quantize='bar')` passes `lf.quantum` in streaming and batch mode
+
 ---
 
 ## Outstanding Gaps
@@ -170,5 +174,7 @@ The heap bug fix (PR #38) ensures correct behavior, but no test verifies the bou
 - **#27** — Parent/child `time_limit` and `note_limit` semantics: limits are defaults not constraints; child notes are never filtered; `score_dur` can exceed parent's `time_limit`. Documented as intentional behavior; no code change planned unless a `constrain_children` flag is requested.
 
 ## Closed Bugs
+
+- **quantize='bar' ignored quantum** ✅ — `'bar'` was hard-coded to 4 beats in `add_generator()` and both `gen()` paths. It now resolves to `link_follower.quantum` via `NoteGeneratorThread._resolve_quantum()`.
 
 - **#40** ✅ — Rest ('r') now zeros amplitude in addition to frequency. Fixed in `generate_next_note()`.

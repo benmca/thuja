@@ -4,6 +4,18 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-11 — Fix: quantize='bar' now follows LinkFollower.quantum
+
+`NoteGeneratorThread.add_generator()` and both branches of `gen()` (streaming and batch) mapped quantize values with `{'beat': 1, 'bar': 4}`. That made `'bar'` always 4 beats and silently ignored `LinkFollower.quantum`, so in a 3/4 or 6/8 session `quantize='bar'` landed off Ableton's downbeats. The docs said `lf.quantum` controlled it.
+
+The three call sites now share `_resolve_quantum()`: `'beat'` → 1, `'bar'` → `self.link_follower.quantum`, read at call time so live `lf.quantum = N` changes apply, and integers pass through unchanged as beat counts. Every caller already checks for a LinkFollower before resolving, so the attribute access is safe.
+
+Decision: integers stay as raw beat counts rather than being reinterpreted as bars, because existing pieces and tests pass `quantize=4` and `quantize=8` meaning beats. `examples/link_follower_ex.py` and the Link guide now use `quantize='bar'` where they mean a bar.
+
+Tests: 5 new (bar under quantum=3, live quantum change, integer unaffected, gen bar streaming, gen bar batch). The existing `test_add_generator_quantize_bar` mock now sets `quantum=4`, as a real LinkFollower does. 191 tests, all passing.
+
+---
+
 ## 2026-12-11 — Documentation audit + live-coding guide
 
 The docs still described the pre-Link, pip-based project. This pass brings them up to date with what's on master and documents how the library is actually used: live coding from a PyCharm console, following Ableton Link, as in `csound-pieces/thuja-ep/olallan/`.

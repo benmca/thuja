@@ -631,7 +631,7 @@ class NoteGeneratorThread(threading.Thread):
                     self._fast_forward_to(self._csound_time())
                 print("Streaming: cursor reset, buffer flushed.")
             else:
-                q = {'beat': 1, 'bar': 4}.get(quantize, quantize)
+                q = self._resolve_quantum(quantize)
                 target = self.link_follower.next_boundary(self._csound_time(), quantum=q)
                 self._pending_swap = _PendingSwap(notes=None, target_beat=target)
                 print("Streaming reset queued at beat " + str(target))
@@ -648,7 +648,7 @@ class NoteGeneratorThread(threading.Thread):
                 self.lock.release()
                 print(str(len(self.g.notes)) + " post-copy.")
             else:
-                q = {'beat': 1, 'bar': 4}.get(quantize, quantize)
+                q = self._resolve_quantum(quantize)
                 target = self.link_follower.next_boundary(self._csound_time(), quantum=q)
                 self._pending_swap = _PendingSwap(notes=temp.notes, target_beat=target)
                 print("Swap queued at beat " + str(target))
@@ -659,7 +659,7 @@ class NoteGeneratorThread(threading.Thread):
         quantize controls when the generator starts producing notes:
           None   — starts at current score time (immediate, may land mid-beat)
           'beat' or 1 — next beat boundary
-          'bar'  or 4 — next bar boundary
+          'bar'  — next bar boundary (lf.quantum beats; 4 in 4/4)
           N      — next N-beat boundary
 
         Without a LinkFollower, quantize is ignored (always immediate).
@@ -668,7 +668,7 @@ class NoteGeneratorThread(threading.Thread):
             return
         score_time = self._csound_time()
         if quantize is not None and self.link_follower is not None:
-            q = {'beat': 1, 'bar': 4}.get(quantize, quantize)
+            q = self._resolve_quantum(quantize)
             target_beat = self.link_follower.next_boundary(score_time, quantum=q)
             generator.start_time = self.link_follower.csound_time_for_beat(target_beat)
         else:
@@ -897,6 +897,19 @@ class NoteGeneratorThread(threading.Thread):
                 with self.lock:
                     self.g.notes = self._pending_swap.notes
                     self._pending_swap = None
+
+    def _resolve_quantum(self, quantize):
+        """Translate a quantize argument into a number of beats.
+
+        'beat' -> 1; 'bar' -> the LinkFollower's current quantum (beats per
+        bar, read at call time so `lf.quantum = 3` takes effect live);
+        an integer N -> N beats, unchanged.
+        """
+        if quantize == 'beat':
+            return 1
+        if quantize == 'bar':
+            return self.link_follower.quantum
+        return quantize
 
     def update_tempos(self):
         """Re-apply the current Link BPM (with tempo_ratios) to all generators.
