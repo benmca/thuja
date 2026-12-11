@@ -573,9 +573,9 @@ class NoteGeneratorThread(threading.Thread):
                     n[1] = '{:.6f}'.format(max(0.0, start - score_time))
                     cpt.inputMessage('\t'.join(n))
                     beat_at_sched = self.link_follower.current_beat(start) if self.link_follower else None
-                    if beat_at_sched is not None:
-                        print("[dispatch] sched={:.4f} score={:.4f} beat={:.4f} beat%1={:.4f}".format(
-                            start, score_time, beat_at_sched, beat_at_sched % 1), flush=True)
+                    # if beat_at_sched is not None:
+                    #     print("[dispatch] sched={:.4f} score={:.4f} beat={:.4f} beat%1={:.4f}".format(
+                    #         start, score_time, beat_at_sched, beat_at_sched % 1), flush=True)
             else:
                 if not self.lock.locked():
                     self.lock.acquire()
@@ -598,11 +598,11 @@ class NoteGeneratorThread(threading.Thread):
                     delta_recv = model_recv - probe_b
                     delta_mid = model_mid - probe_b
                     bpm = self.link_follower.bpm
-                    print("[probe] score={:.4f} bpm={:.0f} rtt={:.3f}ms | delta_send={:+.3f}ms delta_mid={:+.3f}ms delta_recv={:+.3f}ms".format(
-                        score_time, bpm, rtt * 1000,
-                        delta * 60000.0 / bpm,
-                        delta_mid * 60000.0 / bpm,
-                        delta_recv * 60000.0 / bpm), flush=True)
+                    # print("[probe] score={:.4f} bpm={:.0f} rtt={:.3f}ms | delta_send={:+.3f}ms delta_mid={:+.3f}ms delta_recv={:+.3f}ms".format(
+                    #     score_time, bpm, rtt * 1000,
+                    #     delta * 60000.0 / bpm,
+                    #     delta_mid * 60000.0 / bpm,
+                    #     delta_recv * 60000.0 / bpm), flush=True)
 
             arbitrary_score_time = score_time
             time.sleep(sleep_interval)
