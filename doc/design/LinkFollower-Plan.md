@@ -1,5 +1,7 @@
 # LinkFollower: Ableton Link Sync for NoteGeneratorThread
 
+> **Status: implemented and merged to master (April 2026).** Kept as a design record. For current usage, see [LinkFollower-GettingStarted.md](../LinkFollower-GettingStarted.md) and [LiveCoding.md](../LiveCoding.md); for what changed and why, see [HISTORY.md](../../HISTORY.md).
+
 ## Goal
 
 Thuja follows Ableton Link — Link sets tempo, thuja adjusts. Phase 2 adds quantized note regeneration that snaps to beat/bar/multi-bar boundaries in Link beat time.

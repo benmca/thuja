@@ -2,15 +2,17 @@
 
 Play a Thuja generator in sync with an Ableton Link session. Ableton (or any other Link-enabled app) drives tempo; Thuja follows automatically.
 
+This guide covers Link setup, the sync concepts, and latency tuning. For the day-to-day workflow (REPL setup, the shape of a live-coding file, and the moves you make during a set), see [LiveCoding.md](LiveCoding.md).
+
 ---
 
 ## Prerequisites
 
 - **Csound** installed — https://csound.com/download.html
-- **Python dependencies** installed — `pip install -r requirements.txt`
+- **Python dependencies** installed (`uv sync`), with `ctcsound` on `PYTHONPATH`. See the README's *Install* section.
 - **Ableton Live** (or any Link-enabled app) open with a session running
 - **Link enabled** in Ableton: *Preferences → Link/Tempo/MIDI → Link: ON*
-- **carabiner** installed (see below)
+- **carabiner 1.2 or later** installed (see below). Thuja parses the 1.2+ status format and queries phase separately.
 
 ---
 
@@ -46,7 +48,7 @@ Carabiner
 You should see output like:
 
 ```
-Carabiner version 1.1.2
+Carabiner version 1.2.0
 Listening on port 17000
 ```
 

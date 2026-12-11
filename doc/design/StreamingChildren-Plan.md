@@ -1,5 +1,7 @@
 # Streaming Child Generators + Outstanding Cleanup
 
+> **Status: implemented and merged to master (April 2026).** Kept as a design record. For current usage, see [LinkFollower-GettingStarted.md](../LinkFollower-GettingStarted.md) and [LiveCoding.md](../LiveCoding.md); for what changed and why, see [HISTORY.md](../../HISTORY.md).
+
 Plan for the next batch of work on `feature/link-follower` (or successor branch).
 
 ---

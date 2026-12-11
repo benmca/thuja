@@ -4,6 +4,29 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-11 — Documentation audit + live-coding guide
+
+The docs still described the pre-Link, pip-based project. This pass brings them up to date with what's on master and documents how the library is actually used: live coding from a PyCharm console, following Ableton Link, as in `csound-pieces/thuja-ep/olallan/`.
+
+### Changes
+- **`doc/LiveCoding.md` (new)**: REPL setup (PyCharm ⌥⇧E *Execute Selection in Python Console*, VS Code Shift+Enter, `python -i` / IPython), Csound/`ctcsound`/`PYTHONPATH` prerequisites, the setup-block-plus-snippets file shape, a table of performance moves (`add_generator`/`remove_generator`/`gen`/`update_tempos`/`tempo_ratio`/`deepcopy`+`randomize`/latency/quantum), post_processes with context, gotchas, batch vs streaming mode, and shutdown. No earlier PyCharm setup doc turned up in the repo, git history, or csound-pieces, so this one was written fresh.
+- **`CLAUDE.md`**: rewritten for agents. uv install and `ctcsound` via `PYTHONPATH`; the batch vs streaming generation model; the current `NoteGeneratorThread`, `kickoff`/`ko`, `LinkFollower`, and `Line` short-mutator API; the `path` notetype; the `(note, context)` post_process signature; 0 = no limit; a new **Live Coding Workflow** section pointing agents at `olallan/` with known sharp edges. Removed the reference to `REVIEW_PROMPT.md`, which doesn't exist.
+- **`README.md`**: replaced `pip install -r requirements.txt` (the file was removed when the project moved to uv) with uv + Csound + `PYTHONPATH` steps; fixed the broken FLOSS Manual link; added a documentation map, the `path` notetype, the post_process context signature, rests, limits, and a short live-coding section.
+- **`doc/LinkFollower-GettingStarted.md`**: fixed the install line, stated Carabiner 1.2+ as a requirement (the parser expects the 1.2 status format), and linked to `LiveCoding.md` for the workflow.
+- **Plan docs moved to `doc/design/`**: `LinkFollower-Plan.md`, `StreamingGeneration-Plan.md`, `StreamingChildren-Plan.md`. All three are implemented, so they now carry a status banner and are kept as design records. Older HISTORY entries still name them at their old root paths.
+- **`tests/todos.md`**: the Link/streaming/multi-generator "covered" lists had been filed under *Outstanding Gaps* and are now under *Already Covered*. Added the live-coding sharp edges found during the audit (A–D).
+
+### Found during the audit (not fixed)
+- A child attached with `parent.add_generator(child)` after the streaming thread has built its cursors never plays. `t.gen()` only re-collects cursors when the list is empty. Verified with a fake Csound.
+- Suspected from reading the code: `_collect_cursors()` adds the parent's `start_time` to each child on every walk, so `remove_generator()` (which re-walks) may shift children of the remaining voices later. Unverified.
+- A rhythm stream replaced on a live voice runs at its constructor tempo until `update_tempos()` runs or Link's BPM changes.
+- `examples/midiout_test.py` and `examples/NoteGenerator/midiout_test.py` import `csnd6` (Csound 5/6-era API), and `examples/startMidiScore.sh` references a `tests/test.orc` that doesn't exist. They're left in place pending a decision.
+
+### Test count
+186, all passing. No code changes.
+
+---
+
 ## 2026-04-12 — Zero limits mean "no limit" (indefinite generation)
 
 `note_limit=0` and `time_limit=0` now both mean "no limit." A generator with both at 0 runs indefinitely — no need for `time_limit=7200` workarounds. Previously, both-zero caused `generate_next_note()` to return `None` immediately.

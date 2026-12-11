@@ -4,16 +4,35 @@
 
 ..is a Python Module for algorithmic composition. It uses Csound for audio generation, and generates Csound score (.sco) files for use in Csound pieces. Itemstreams were inspired by Rick Taube's Common Music 1.x. 
 
-Install with `pip install -r requirements.txt`. Csound is available [here](https://csound.com/download.html). [The excellent FLOSS Manual]((https://flossmanual.csound.com/) is a great help if you're new to Csound. 
+Thuja works for static composition (render a score, play it once) and for live coding: you keep a Csound instance running, add, change and remove voices from a Python console, and can follow an Ableton Link session's tempo.
+
+# Install
+
+1. Install Csound 6 from [csound.com](https://csound.com/download.html). [The excellent FLOSS Manual](https://flossmanual.csound.com/) is a great help if you're new to Csound.
+2. Make Csound's Python binding, `ctcsound`, importable. It ships inside the Csound install and isn't on PyPI. On macOS:
+
+       export PYTHONPATH=/Library/Frameworks/CsoundLib64.framework/Resources/Python/Current:$PYTHONPATH
+
+3. Install thuja and its dependencies with [uv](https://docs.astral.sh/uv/). `ctcsound` needs `numpy`, which `uv sync` installs through the dev group.
+
+       uv sync
 
 # Tests
 
-To run the tests:
-
 	cd tests
-	sh runUnitTests.sh
+	sh runUnitTests.sh        # or: uv run python -m unittest discover
 
-The /examples directory contains the best documentation to date, and there's a verbose walkthrough of the thuja mental model in the doc folder. You might read that after reading this.
+# Documentation
+
+| Doc | What it covers |
+|---|---|
+| This README | Itemstreams and NoteGenerators: the core API |
+| [doc/Overview.md](doc/Overview.md) | A slower, illustrated walkthrough of the mental model |
+| [doc/LiveCoding.md](doc/LiveCoding.md) | Setting up PyCharm, VS Code or a terminal REPL, and performing live |
+| [doc/LinkFollower-GettingStarted.md](doc/LinkFollower-GettingStarted.md) | Syncing to Ableton Link through Carabiner, and tuning latency |
+| [examples/](examples/) | Runnable scripts, the best reference for static composition |
+| [HISTORY.md](HISTORY.md) | What changed, when, and why |
+| [doc/design/](doc/design/) | Design records for streaming generation and Link sync |
 
 # Getting Started
 
@@ -116,7 +135,8 @@ Itemstreams have several configuration options apart from the values it contains
 
 - **rhythm**: stream uses rhythm-string notation (i.e. w, h, q, e. etc) and tempo to generate numeric rhythm values.
 - **pitch**: stream uses pitch-class notation (i.e. c4, cs, cf) to generate numeric frequency values.
-- **number**: stream uses numbers to generate numeric rhythm values.
+- **number**: stream returns values as-is.
+- **path**: stream wraps each value in double quotes so it can be passed as a Csound string pfield (e.g. a sample file path).
 
 *Streammode*
 
@@ -201,6 +221,32 @@ NoteGenerators can have children, whose start_time, time_limit and note_limit ar
 
 ### post-processes and lambdas
 
-For each note generated, callables can be used to set parameters. post_processes added to a NoteGenerator are called after all p-fields are populated, and can be used to add or modify a note. Any lambda functions used to initialize p-fields in place of Itemstreams are called after post_processes.  See test_callables_lambda and 
+For each note generated, callables can be used to set parameters. post_processes added to a NoteGenerator are called after all p-fields are populated, and can be used to add or modify a note. A post_process takes either `(note)` or `(note, context)`, where `context` is the generator's `context` dict, which persists across notes and is useful for counters and lookup tables. Any lambda functions used to initialize p-fields in place of Itemstreams are called after post_processes. See test_callables_lambda and 
 test_callables_postprocesses in tests/test_generator.py for examples. 
+
+### rests
+
+An `'r'` in a pitch stream produces a rest: frequency and amplitude are both set to 0.
+
+### limits
+
+`note_limit` and `time_limit` cap generation. A value of 0 means "no limit", so a generator with both at 0 runs until it's stopped, which is what you want for live coding. A child generator's own limits take precedence over its parent's. The parent's limits are only defaults.
+
+# Live coding
+
+`kickoff()` (alias `ko()`) starts Csound plus a background `NoteGeneratorThread`. In streaming mode, notes are generated a couple of seconds ahead, so changes you make to a generator's streams are heard almost right away:
+
+```python
+from thuja.notegenerator import Line, ko
+# ko()'s default score starts a reverb on instr 99. sine.orc has only instr 1,
+# so pass a score that keeps Csound alive with a silent i1 instead.
+t = ko(orc_file='sine.orc', scorestring='f1 0 16384 10 1\ni1 0 7200 0 440\n', streaming=True)
+a = Line().with_rhythm('q').with_pitches('c4 e g').with_amps(.5)
+t.add_generator(a)
+a.pitches('d4 f a')      # heard within ~2 s
+t.gen()                  # ...or flush the buffer and hear it on the next beat
+t.remove_generator(a)
+```
+
+See [doc/LiveCoding.md](doc/LiveCoding.md) for REPL setup and the performance workflow, and [doc/LinkFollower-GettingStarted.md](doc/LinkFollower-GettingStarted.md) for following Ableton Link.
 

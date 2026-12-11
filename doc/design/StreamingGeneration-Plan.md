@@ -1,5 +1,7 @@
 # Streaming Note Generation Plan
 
+> **Status: implemented and merged to master (April 2026).** Kept as a design record. For current usage, see [LinkFollower-GettingStarted.md](../LinkFollower-GettingStarted.md) and [LiveCoding.md](../LiveCoding.md); for what changed and why, see [HISTORY.md](../../HISTORY.md).
+
 ## Problem
 
 `generate_notes()` is a batch operation: it pre-computes all note start times at a fixed tempo and stores them as a flat list of strings. When tempo changes, every pre-baked start time is wrong — the only fix is to regenerate the entire batch. This makes real-time tempo following impractical.

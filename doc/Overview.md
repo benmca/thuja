@@ -14,7 +14,7 @@ The Generator: it's the thing that generates the notes. As we all know, playing 
 - How loud is the note? (Amplitude)
 - What's the pitch of the note? (Pitch :) ) 
 
-You can extend this idea infinitely, and add all kinds of fields. I often have 3 fields to define stereo panning betweeen my speakers, distance from the listener, and amount of the note to send to a reverb.
+You can extend this idea infinitely, and add all kinds of fields. I often have 3 fields to define stereo panning between my speakers, distance from the listener, and amount of the note to send to a reverb.
 
 ![gen1.png](img/gen1.png)
 
@@ -30,7 +30,7 @@ In the simplest case, an itemstream is a sequence of data that a generator uses 
 
 In this picture, instr and dur each have a single item, rhythm has 4, amp has 2, freq has 5.
 
-Everytime we ask the generator for it's next note, it will go through all the fields and ask the itemstream associated with every field for *its* next value. 
+Everytime we ask the generator for its next note, it will go through all the fields and ask the itemstream associated with every field for *its* next value. 
 
 For the instrument and duration, it's just gonna keep spitting out 1. Since instrument 1 in my csound orchestra asks for amplitudes between 0 (silence) and 1 (loud), it'll alternate between 1 (full blast) and .5 (half volume).
 
@@ -81,8 +81,8 @@ The second, we see that instr and dur are the same, but the second item from rhy
 On the third, we see the amp sequence is back at the beginning, and so on through the fourth and fifth iteration.
 
 
-And that's the foundation. It's a pretty simple lilbrary - you configure generators to emit these streams of data and bam: you have a score. There are lot of tweaks you can make to the behavior of Itemstreams, which is a concept borrowed from Rick Taube's Common Music library. You can randomize their values in different ways, and you can also say that one field is derived from the value of another, like the duration is always tied to the rhythm. Lots of possibilites, for behavior in the generator too. I give the basic idea here, but you'll see in the examples and tutorials that there's a lot you can do with very little.
+And that's the foundation. It's a pretty simple library - you configure generators to emit these streams of data and bam: you have a score. There are lot of tweaks you can make to the behavior of Itemstreams, which is a concept borrowed from Rick Taube's Common Music library. You can randomize their values in different ways, and you can also say that one field is derived from the value of another, like the duration is always tied to the rhythm. Lots of possibilites, for behavior in the generator too. I give the basic idea here, but you'll see in the examples and tutorials that there's a lot you can do with very little.
 
-In the examples, you'll see a few flavors of a Generator, mainly one called a "Line", but they are there as a convenience to make the Generators fit for different purposes. 
+In the examples, you'll see a few flavors of a Generator, mainly one called a "Line", but they are there as a convenience to make the Generators fit for different purposes.
 
-
+Next steps: the [README](../README.md) covers the API in detail, and [LiveCoding.md](LiveCoding.md) shows how to play generators live from a Python console.

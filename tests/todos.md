@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-04-11 (sync accuracy tests)
+Last updated: 2026-12-11 (doc audit: moved misfiled Link/streaming coverage into Already Covered; added live-coding sharp edges)
 
 ---
 
@@ -80,27 +80,6 @@ The following were gaps at the start of the `thuja-language` session and are now
 - Lambda on duration
 - Multiple `generate_notes()` calls
 
----
-
-## Outstanding Gaps
-
-### Lower Priority (0–4 files in wild)
-
-**1. String args to Itemstream constructor**
-4 files use shorthand string streammode/notetype args: `Itemstream(['q'], 'sequence', notetype='rhythm')`. Tests the Itemstream constructor string coercion, distinct from `with_pitches('c4 d e')`.
-
-**2. Heap exhaustion/refill cycle edge case**
-The heap bug fix (PR #38) ensures correct behavior, but no test verifies the boundary between cycles when the heap's internal `heapdict` clears mid-sequence.
-
-**3. `generate_score()` with filename argument**
-1 file. Very rare. Verify score is written to disk correctly.
-
-**4. `add_bars_to_starttime()`**
-0 files in wild. Low value until it sees real usage.
-
-**5. `clear_notes()`**
-0 files in wild. Low value.
-
 **feature/link-follower (streaming generation):**
 - `generate_next_note()` — equivalence with batch `generate_notes()`; exhaustion returns None; `cur_time` advances; `time_limit` respected; `score_dur` matches batch
 - `reset_cursor()` — rewinds `cur_time` and `note_count`; preserves stream state by default; `reset_streams=True` resets indices and octave state
@@ -140,6 +119,40 @@ The heap bug fix (PR #38) ensures correct behavior, but no test verifies the bou
 **feature/multi-generator-tempo-ratio (2026-04-11):**
 - `tempo_ratio`: default 1.0; applied on tempo update; composes through hierarchy; identity at 1.0
 - Multi-generator thread: accepts single or list; multiple generators interleaved; add_generator mid-run (immediate, quantize=beat, quantize=bar); remove_generator; selective gen() resets only target; tempo update applies to all with ratios
+
+---
+
+## Outstanding Gaps
+
+### Live-coding sharp edges (found in the 2026-12-11 doc audit)
+
+These are behaviors of the streaming `NoteGeneratorThread` that live-coding snippets in `csound-pieces/thuja-ep/olallan` can hit. They're documented in `doc/LiveCoding.md`. Each one needs a test that pins the current behavior, or a fix plus a test.
+
+**A. Child added to a running parent isn't picked up.** `parent.add_generator(child)` after the thread has collected cursors: `t.gen()` only re-collects when `_cursors` is empty, so the child never plays. Verified with a fake Csound. Options: have `gen()` re-collect, or document `t.add_generator(child)` as the only supported path.
+
+**B. Suspected: re-collecting cursors re-applies the child start_time offset.** `_collect_cursors()` does `child.start_time += parent.start_time` on every walk, and `remove_generator()` → `_rebuild_cursors_no_reset()` walks the tree again. Children of remaining voices whose parent has `start_time > 0` (every `add_generator(..., quantize=...)` voice) may drift later on each removal. Not yet verified; write a test first.
+
+**C. Replaced rhythm stream ignores Link BPM until `update_tempos()`.** `a.rhythms(...)` on a live voice installs a stream at its constructor tempo. Consider syncing in `Line.rhythms()`/`set_stream()` when `thread_started`, or keep it documented.
+
+**D. `reset_cursor()` called directly on a live voice.** Known to cause a burst of past notes (`olallan/260-live-ableton.py` does this). Could become a guard or warning when `thread_started`.
+
+
+### Lower Priority (0–4 files in wild)
+
+**1. String args to Itemstream constructor**
+4 files use shorthand string streammode/notetype args: `Itemstream(['q'], 'sequence', notetype='rhythm')`. Tests the Itemstream constructor string coercion, distinct from `with_pitches('c4 d e')`.
+
+**2. Heap exhaustion/refill cycle edge case**
+The heap bug fix (PR #38) ensures correct behavior, but no test verifies the boundary between cycles when the heap's internal `heapdict` clears mid-sequence.
+
+**3. `generate_score()` with filename argument**
+1 file. Very rare. Verify score is written to disk correctly.
+
+**4. `add_bars_to_starttime()`**
+0 files in wild. Low value until it sees real usage.
+
+**5. `clear_notes()`**
+0 files in wild. Low value.
 
 ---
 

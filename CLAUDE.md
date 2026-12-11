@@ -4,138 +4,126 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Thuja is a Python module for algorithmic composition that uses Csound for audio generation. It generates Csound score (.sco) files through two core abstractions:
+Thuja is a Python module for algorithmic composition that uses Csound for audio generation. It builds Csound score events from two core abstractions:
 
-- **Itemstreams**: Define sequences of values for any p-field (parameter field) in a Csound score event
-- **NoteGenerators**: Collections of Itemstreams plus configuration that drive Csound score creation
+- **Itemstreams**: sequences of values for any p-field (parameter field) of a Csound score event
+- **NoteGenerators**: collections of Itemstreams, plus configuration, that produce notes
 
-The library is inspired by Rick Taube's Common Music 1.x and enables both static composition and realtime/live coding.
+It's inspired by Rick Taube's Common Music 1.x. It supports static composition (render a score and play it) and, **its main use today, live coding**: a long-running Csound instance driven from a Python console, optionally synced to Ableton Link. See *Live Coding Workflow* below.
 
 ## Development Commands
+
+### Installation
+```bash
+uv sync
+```
+Csound itself is installed separately (https://csound.com/download.html). Its Python binding, `ctcsound`, isn't on PyPI: it lives in the Csound framework and reaches Python through `PYTHONPATH`, which on the user's machine is set in `~/.zshrc` to `/Library/Frameworks/CsoundLib64.framework/Resources/Python/Current`. `ctcsound` imports `numpy`, which is in the uv dev group.
 
 ### Testing
 ```bash
 cd tests
-sh runUnitTests.sh
+sh runUnitTests.sh          # runs: uv run python -m unittest discover
 ```
-Or directly:
-```bash
-cd tests
-python -m unittest discover
-```
-
-### Installation
-```bash
-pip install -r requirements.txt
-```
-
-Note: Csound must be installed separately from https://csound.com/download.html
+The unit tests don't need Csound or audio: the thread tests use a fake Csound object. 186 tests as of 2026-12-11.
 
 ## Core Architecture
 
-### Two-Layer Generation Model
+### Generation Model
 
-The fundamental pattern in Thuja is a **generator loop** that iterates through Itemstreams:
+The basic pattern is a **generator loop** over Itemstreams:
 
-1. `NoteGenerator.generate_notes()` runs a loop requesting the next note
-2. For each note, the generator queries each Itemstream for its `get_next_value()`
-3. Itemstreams wrap around when exhausted, creating cyclical patterns
-4. Different Itemstream lengths create polyrhythmic/polymetric effects
+1. A generator is asked for its next note (`generate_next_note()`). `generate_notes()` calls it in a loop to pre-bake a batch.
+2. For each note, the generator asks each Itemstream for `get_next_value()`.
+3. Itemstreams wrap around when they run out, so they cycle.
+4. Itemstreams of different lengths drift against each other, which gives polyrhythmic and polymetric effects.
+
+There are two ways to play:
+- **Batch**: `generate_notes()` fills `g.notes`, which is then written out as a score (`generate_score_string()`, `csound_utils.play_csound()`) or played by a batch-mode thread.
+- **Streaming**: `NoteGeneratorThread(streaming=True)` calls `generate_next_note()` on demand into a lookahead buffer (2 s by default). Stream changes are heard within the lookahead, and tempo changes re-time future notes. All live work uses this mode.
 
 ### Key Classes and Their Roles
 
 **thuja/itemstream.py**:
-- `Itemstream`: Core sequence container with three `streammode` options:
-  - `sequence`: values returned in order
-  - `random`: random selection from values
-  - `heap`: random without repetition until all values used
-- Three `notetype` values determine value interpretation:
-  - `pitch`: scientific pitch notation → frequencies (e.g., 'c4', 'cs3', 'bf2')
-  - `rhythm`: rhythmic notation → durations (e.g., 'w', 'h', 'q', 'e', 's' for whole/half/quarter/eighth/sixteenth notes, plus dotted notation and addition like 'w+q')
-  - `number`: raw numeric values
-- Pitch notation supports octave persistence (if octave omitted, uses last specified)
-- Rhythm notation uses tempo attribute (default 120 bpm) to calculate actual durations
-- Supports mapping lists for post-processes that set multiple pfields simultaneously
+- `Itemstream`: the core sequence container. `streammode` is one of:
+  - `sequence`: values in order
+  - `random`: random selection
+  - `heap`: random without repetition until every value has been used
+- `notetype` decides how values are interpreted:
+  - `pitch`: scientific pitch notation → frequency (`'c4'`, `'cs3'`, `'bf2'`; the octave persists when left off; `'r'` = rest)
+  - `rhythm`: rhythm notation → seconds at the stream's `tempo` (default 120). `w h q e s`, dots, numbers (`32`, `12` for triplets), sums (`'w+q'`)
+  - `number`: values returned as-is
+  - `path`: values wrapped in double quotes, for Csound string pfields such as sample file paths
+- Passing a string splits it on whitespace (`Itemstream('c4 e g')`).
+- `mapping_keys`/`mapping_lists` produce dict values for tuple streams. Streams are seeded and reproducible; `set_seed()` reseeds.
 
 **thuja/notegenerator.py**:
-- `NoteGenerator`: Base class managing note generation lifecycle
-- `Line`: Convenience subclass with fluent API (`.with_rhythm()`, `.with_pitches()`, etc.)
-- Supports nested child generators that inherit parent timing constraints (defaults, not hard constraints — see #27)
-- `post_processes`: List of callables invoked after each note's pfields are populated
-- Lambda support: Any stream can be a callable instead of an Itemstream (receives note object, called after post_processes)
-- `pfields`: Ordered list defining which p-fields each note contains
-- `streams`: OrderedDict mapping pfield names to Itemstreams or callables
-- `tempo_ratio`: Multiplier applied when Link updates tempos (default 1.0). Composes through hierarchy: child at 0.5 gets half the Link BPM.
-- Key timing attributes:
-  - `start_time`: When this generator starts
-  - `note_limit`: Max notes to generate
-  - `time_limit`: Absolute time limit
-  - `generator_dur`: Relative duration (for child generators with offset start times)
-- `NoteGeneratorThread`: Accepts a single generator or a list of generators. Each root is an independent voice tree.
-  - `add_generator(g, quantize=None)`: Add a voice mid-performance. `quantize='beat'`/`'bar'`/N snaps start to a Link boundary.
-  - `remove_generator(g)`: Remove a voice (buffered notes still play out).
-  - `gen(generator=g)`: Selective reset — only resets the specified generator's cursor tree.
+- `NoteGenerator`: the base class. Its key attributes:
+  - `pfields`: ordered list of the p-fields each note contains. `set_stream(k, v)` appends new keys in insertion order.
+  - `streams`: OrderedDict mapping pfield name → Itemstream, constant, or callable (`lambda note: ...`, evaluated after post_processes)
+  - `post_processes`: callables `(note)` or `(note, context)` run after the pfields are filled. `context` is a dict that persists across notes.
+  - `start_time`, `note_limit`, `time_limit` (**0 = no limit**: with both at 0 the generator runs indefinitely), `generator_dur` (relative duration for children)
+  - `tempo_ratio`: multiplier on the Link BPM. It composes through the hierarchy, so a child at 0.5 under a parent at 1.0 gets half the BPM.
+  - `generators`: child generators. A parent's limits are *defaults* for its children, not hard constraints (#27).
+  - Methods: `generate_next_note()`, `generate_notes()` / `g()`, `reset_cursor(reset_streams=False)`, `deepcopy()` (children are NOT copied), `deepcopy_tree()` (children copied), `randomize()`, `set_streams_to_seed(seed)`
+- `Line`: subclass with the default pfields `instr start dur amp freq pan dist pct` and a fluent API. Every setter has a `with_*` form and a short form, and all return `self`: `with_rhythm`/`rhythms`, `with_pitches`/`pitches`, `with_freqs`/`freqs`, `with_amps`/`amps`, `with_duration`/`durs`, `with_pan`/`pan`, `with_dist`/`dist`, `with_percent`/`pct`, `with_index`/`index`, `with_instr`/`instr`, `with_tempo`/`tempo`. `pitches()` and `rhythms()` accept a str or list and set the notetype.
+- `NoteGeneratorThread(g, cs, cpt, link_follower=None, streaming=False, lookahead_secs=2.0)`: plays generators against a running Csound. `g` is a single generator, a list of generators, or None. Each root is an independent voice tree.
+  - `add_generator(g, quantize=None)`: start a voice mid-performance. `quantize` is `'beat'`, `'bar'`, or N beats, and needs a LinkFollower. Duplicate adds are ignored, and the new voice is synced to the current Link BPM.
+  - `remove_generator(g)`: remove a voice and flush the future buffer so it stops at once.
+  - `gen(quantize=None, generator=None, reset_streams=False)`: flush the buffer and reset cursors (all of them, or one voice tree), snapped to the next Link beat. With `quantize`, the reset is deferred to a boundary.
+  - `update_tempos()`: re-apply the Link BPM × `tempo_ratio` to every rhythm stream.
+- `kickoff()` / `ko()`: start Csound from an `.orc` and a keep-alive score (the default starts `i99` reverb for 3600 s), start `CsoundPerformanceThread`, anchor Link sync, then start and return a daemon `NoteGeneratorThread`.
 
-**thuja/event.py**:
-- `Event`: Represents a single note with its pfield dictionary
-- Contains `rhythm` attribute and start_time
-- `__str__()` formats as Csound score line (tab-delimited i-statement)
+**thuja/link_follower.py**:
+- `LinkFollower(host, port=17000, quantum=4, latency_offset_secs=0.0)`: talks to Carabiner (1.2+) over TCP. It tracks BPM and maps Csound score time ↔ Link beat time.
+- `connect()`, `poll()` (called from the thread loop, returns a new BPM or None), `establish_sync_via_probe()` (the accurate anchor; the thread re-anchors on every tempo change), `current_beat(t)`, `csound_time_for_beat(b)`, `next_boundary(t, quantum)`.
+- `quantum` must be set by hand to match Ableton's time signature, because Link doesn't transmit it. `latency_offset_secs` compensates for audio output latency (~0.15 with the default buffers on macOS). Both can be changed live.
 
-**thuja/streamkeys.py**:
-- `StreamKey`: Defines standard pfield key constants
-- Common keys: `instrument`, `start_time`, `duration`, `rhythm`, `amplitude`, `frequency`, `pan`, `distance`, `percent`, `index`
-- Import via `from thuja.streamkeys import keys`
+**thuja/event.py**: `Event` is one note. It holds the pfield dict, `rhythm`, and `start_time`, and `__str__()` gives a tab-delimited Csound i-statement.
 
-**thuja/csound_utils.py**:
-- Provides Csound integration via ctcsound library
-- `play_csound()`: Main function to play a generator with a .orc file
-- `init_csound_with_orc()` and `init_csound_with_csd()`: Initialize Csound instances
-- Handles score string generation and Csound performance
+**thuja/streamkeys.py**: `StreamKey` holds the pfield key constants (`instrument`, `start_time`, `duration`, `rhythm`, `amplitude`, `frequency`, `pan`, `distance`, `percent`, `index`). Import with `from thuja.streamkeys import keys`. Older pieces use `StreamKey as key` or `import thuja.streamkeys as keys`.
+
+**thuja/csound_utils.py**: ctcsound helpers. `play_csound(orc_file, generator, ...)` renders and plays a batch generator; `init_csound_with_orc()` and `init_csound_with_csd()` set up a Csound instance.
+
+**thuja/utils.py**: conversions: `pc_to_freq`, `freq_to_pc(freq, include_octave)`, `rhythm_to_duration`, `quarter_duration_to_tempo`, and more.
 
 ### Special Patterns
 
-**Chording**: Nested lists in pitch Itemstreams create chords:
-```python
-pitches = Itemstream(['a2', 'b', ['e', 'b'], 'c3'])  # Third value is a chord
-```
+- **Chords**: nested lists in a pitch stream, e.g. `Itemstream(['a2', 'b', ['e', 'b'], 'c3'], notetype=notetypes.pitch)`
+- **Rests**: `'r'` in a pitch stream sets frequency and amplitude to 0.
+- **Tuple streams**: an Itemstream of dicts sets several pfields at once, e.g. `('rhy|indx', tuplestream)`.
+- **Callables**: `(keys.duration, lambda note: note.rhythm * 2)`
+- **Nested generators**: `parent.add_generator(child)`. A child's start_time is offset by the parent's, and it inherits the parent's limits as defaults.
+- **gen_lines / end_lines**: f-statements prepended to the score, and lines appended after the notes (usually `i99` reverb). `score_dur` is set by `generate_notes()`.
 
-**Rests**: Use 'r' in pitch streams to create rests
+## Live Coding Workflow
 
-**Tuple Streams**: Itemstreams can contain dicts with multiple keys, allowing synchronized pfield values:
-```python
-tuplestream = Itemstream([
-    {keys.rhythm: "h", "indx": .769},
-    {keys.rhythm: "q", "indx": 1.95}
-])
-# In generator: ('rhy|indx', tuplestream)
-```
+This is how the user actually uses thuja. Their pieces live in `../csound-pieces/thuja-ep/`: **`olallan/`** holds the current Link-era work, and `live_coding/` and `1min-cs/` hold older batch-mode pieces. Read `olallan/simple-sines.py` (simplest) and `olallan/260-live-ableton.py` (full Link set) before changing anything thread- or Link-related. `jams4.py` is the batch-mode reference.
 
-**Callables**: Duration or other pfields can be lambdas that reference the note:
-```python
-streams=OrderedDict([
-    (keys.duration, lambda note: note.rhythm * 2)
-])
-```
+The full human-facing guide is **[doc/LiveCoding.md](doc/LiveCoding.md)**. Summary:
 
-**Nested Generators**: Create hierarchical musical structures:
-```python
-parent.add_generator(child_generator)
-```
-Children inherit parent's timing constraints (start_time, time_limit, note_limit).
+- **Environment**: PyCharm's Python Console. The user selects a block and runs *Execute Selection in Python Console* (⌥⇧E). Csound and the thread live in the console process, and the thread is a daemon, so nothing runs as a standalone script.
+- **File shape**: a setup block at the top creates `lf = LinkFollower(...)`, calls `lf.connect()`, then `t = ko(orc_file=..., device_string='dacN', streaming=True, link_follower=lf)` with no generator. Below it are independent snippets evaluated in any order during a set: build a `Line`, `t.add_generator(a, quantize='bar')`, mutate (`a.pitches(...)`, `a.pan(10)`, `a.tempo_ratio = .5; t.update_tempos()`), `t.gen()`, `t.remove_generator(a)`. Sections are separated by `#-----` comment rules. Code is often left half-edited, because it's a performance scratchpad.
+- **Common voice patterns**: `deepcopy()` + `randomize()` + a different `pan()` to layer variations; `post_processes` with `context` to map pitch → sample file (`notetypes.path` pfield `'inst_file'`) or step envelope values; extra pfields via `set_stream('atck', ...)`, `set_stream('rel', ...)` to match the `.orc`.
+- **What matters when changing code**: anything a snippet calls on a running thread must be safe to call from the console thread while `run()` loops (no bursts of past notes, no lost voices, no stalls). Changes must be heard within a beat or two. Debug prints in the dispatch and probe paths are noisy in the console, so keep them off by default.
 
-**Deep Copying**: `NoteGenerator.deepcopy()` replicates the generator but NOT its children (generators list is cleared).
+Known sharp edges (also listed in `tests/todos.md`):
+- Calling `a.reset_cursor()` directly on a live voice causes a burst of notes. Use `t.gen(generator=a, reset_streams=True)`.
+- A child added with `parent.add_generator(child)` after the parent is already playing isn't picked up by a streaming thread (`t.gen()` doesn't re-collect cursors). Use `t.add_generator(child)`.
+- Replacing a rhythm stream leaves it at its constructor tempo until `t.update_tempos()` runs or Link's BPM changes.
+- `a.g()` / `generate_notes()` have no effect on a streaming thread. They're left over from batch mode.
 
 ## File Organization
 
-- `thuja/`: Core module with 8 main files (includes `link_follower.py`)
-- `examples/`: Demonstration files (best current documentation per README)
-- `examples/NoteGenerator/`: Additional generator examples
-- `tests/`: Unit tests covering itemstreams, generators, utils
-- `doc/`: Contains `Overview.md` with verbose walkthrough of the mental model
+- `thuja/`: core module (`itemstream`, `notegenerator`, `link_follower`, `event`, `streamkeys`, `csound_utils`, `utils`, `sounds`)
+- `examples/`: runnable static-composition examples, plus `link_follower_ex.py`
+- `examples/NoteGenerator/`: the same ideas using the raw `NoteGenerator` API instead of `Line`
+- `tests/`: unit tests (itemstreams, generators, streaming, Link follower, utils)
+- `doc/`: `Overview.md` (illustrated mental model), `LiveCoding.md` (REPL setup + performance workflow), `LinkFollower-GettingStarted.md` (Carabiner/Link setup, latency tuning)
+- `doc/design/`: implemented design records (`StreamingGeneration-Plan.md`, `StreamingChildren-Plan.md`, `LinkFollower-Plan.md`). Read them for the rationale behind the streaming and Link internals.
 
 ## Change History
 
-- **[HISTORY.md](HISTORY.md)**: Significant changes, decisions, and context behind work done on this codebase. Updated each session.
+- **[HISTORY.md](HISTORY.md)**: significant changes, decisions, and the context behind work on this codebase. Updated each session.
 
 ## Maintenance Requirements
 
@@ -146,21 +134,10 @@ Children inherit parent's timing constraints (start_time, time_limit, note_limit
 
 These files are the project's institutional memory. Keeping them current is not optional.
 
-## Experimental / Proposals
-
-- **[StreamingGeneration-Plan.md](StreamingGeneration-Plan.md)**: Plan for on-demand note generation in `NoteGeneratorThread`. Replaces pre-baked notes list with a lookahead buffer fed by a new `generate_next_note()` method. Enables sub-2s tempo-change responsiveness for Link following.
-
-- **[LinkFollower-Plan.md](LinkFollower-Plan.md)**: Implementation plan for syncing `NoteGeneratorThread` to Ableton Link. Phase 1 (tempo following) and Phase 2 (quantized regeneration) are implemented on branch `feature/link-follower`.
-
-## Experimental Prompts
-
-- **[REVIEW_PROMPT.md](REVIEW_PROMPT.md)**: Structured code review prompt. Use this at the start of a review session to drive an interactive, opinionated review of architecture, code quality, tests, and performance.
+If a change affects behavior a live-coding snippet relies on, also update `doc/LiveCoding.md`.
 
 ## Important Notes
 
-- Csound score format uses tab-delimited p-fields starting with 'i' prefix
-- `gen_lines`: List of function table definitions (f-statements) prepended to score
-- `end_lines`: List of score lines appended after generated notes (commonly reverb instrument)
-- `score_dur`: Automatically calculated total duration after `generate_notes()`
-- The library uses OrderedDict to maintain pfield ordering in generated scores
-- Random operations in Itemstreams use seeded random generators for reproducibility
+- Csound score format uses tab-delimited p-fields starting with the `i` prefix.
+- The library uses OrderedDict to keep pfield order in generated scores.
+- Random operations in Itemstreams use seeded generators, so output is reproducible.
