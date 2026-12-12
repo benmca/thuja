@@ -118,6 +118,8 @@ class Itemstream:
                     item[key] = mapping_lists[keydx][i % len(mapping_lists[keydx])]
                 self.values.append(item)
 
+        self._value_count = len(self.values)
+
         # For random-order modes, start at a random index so the first draw is not
         # always values[0]. For heap mode, mark that index as used so it won't be
         # drawn again until the heap refills.
@@ -137,8 +139,35 @@ class Itemstream:
             self.seed = seed
         self.rand.seed(self.seed)
 
+    def _advance_index(self, restart=False):
+        if self.streammode == streammodes.sequence:
+            self.index = 0 if restart else (self.index + 1) % len(self.values)
+        elif self.streammode == streammodes.random:
+            self.index = self.rand.randrange(len(self.values))
+        elif self.streammode == streammodes.heap:
+            if len(self.heapdict) == len(self.values):
+                self.heapdict.clear()
+            self.index = self.rand.randrange(len(self.values))
+            while self.index in self.heapdict:
+                self.index = self.rand.randrange(len(self.values))
+            self.heapdict.add(self.index)
+
     def get_next_value(self):
         ret = None
+
+        # Live edits can remove the item already chosen for this draw.
+        size = len(self.values)
+        if size < self._value_count and self.streammode == streammodes.heap:
+            self.heapdict = {i for i in self.heapdict if i < size}
+        if self.index >= size or not self._value_count:
+            self.is_chording = False
+            self.chording_index = 0
+            if size:
+                self._advance_index(restart=True)
+        self._value_count = size
+        if not size:
+            self.current_value = None
+            return None
 
         # this first case is for chording. If the current item is a list (i.e. [e3, g, b] for a minor triad),
         #   this stream click forward through the list, setting is_chording to true in the process.
@@ -146,7 +175,13 @@ class Itemstream:
         #   until is_chording is false.  For example, the start time of each of the chorded notes stays the same
         #   until is_chording is false.
         if isinstance(self.values[self.index], list):
-            if not self.is_chording:
+            if not self.values[self.index]:
+                self.is_chording = False
+                self.chording_index = 0
+                self._advance_index()
+                self.current_value = None
+                return None
+            if not self.is_chording or self.chording_index >= len(self.values[self.index]):
                 # initial case - we flip to true and set the chording index to 0
                 self.is_chording = True
                 self.chording_index = 0
@@ -176,32 +211,7 @@ class Itemstream:
                 self.is_chording = False
                 self.chording_index = 0
 
-                # done with the list, we'll increment the index according to the streammode.
-                #   this is copypasta'd below -
-                #
-                #   todo
-                #    refactorrefactorrefactorrefactorrefactorrefactorrefactorrefactorrefactor
-                #    refactorrefactorrefactorrefactorrefactorrefactorrefactorrefactorrefactor
-                #    this into one method.
-
-                if self.streammode == streammodes.sequence:
-                    if self.index < len(self.values) - 1:
-                        self.index = self.index + 1
-                    else:
-                        self.index = 0
-                elif self.streammode == streammodes.heap:
-                    added = False
-                    if len(self.heapdict) == len(self.values):
-                        self.heapdict.clear()
-                    while not added:
-                        # there's probably a way to do this that's more concise, but it's clear what serial
-                        #   operation is happening here.
-                        self.index = self.rand.randrange(0, len(self.values))
-                        if not (self.index in self.heapdict):
-                            added = True
-                            self.heapdict.add(self.index)
-                elif self.streammode == streammodes.random:
-                    self.index = self.rand.randrange(0, len(self.values))
+                self._advance_index()
 
         elif isinstance(self.values[self.index], Itemstream):
             # nested stream case
@@ -235,30 +245,7 @@ class Itemstream:
                 else:
                     ret = utils.rhythm_to_duration(self.values[self.index], self.tempo)
 
-            #   todo
-            #    refactorrefactorrefactorrefactorrefactorrefactorrefactorrefactorrefactor
-            #    refactorrefactorrefactorrefactorrefactorrefactorrefactorrefactorrefactor
-            #    this into one method.
-
-            if self.streammode == streammodes.sequence:
-                if self.index < len(self.values) - 1:
-                    self.index = self.index + 1
-                else:
-                    self.index = 0
-            elif self.streammode == streammodes.heap:
-                added = False
-                if len(self.heapdict) == len(self.values):
-                    self.heapdict.clear()
-
-                while not added:
-                    self.index = self.rand.randrange(0, len(self.values))
-                    if not (self.index in self.heapdict):
-                        added = True
-                        self.heapdict.add(self.index)
-
-            elif self.streammode == streammodes.random:
-                self.index = self.rand.randrange(0, len(self.values))
-                pass
+            self._advance_index()
 
         self.note_count += 1
         self.current_value = ret
