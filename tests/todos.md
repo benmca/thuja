@@ -192,8 +192,8 @@ The heap bug fix (PR #38) ensures correct behavior, but no test verifies the bou
 
 ## Open Bugs
 
-- **String values aren't split (found during #52)**: `Itemstream('c4 e g')` holds one item, `['c4 e g']`, instead of three. `__init__` splits the string, but the `if/else` right after it overwrites the result with `[values]`. So `a.pitches('a3 c e g')` and `Line().with_pitches('c4 d e f')` play one pitch (16.35 Hz) on every note, even though `doc/LiveCoding.md` and `CLAUDE.md` say the string form works. The bug dates to the first builder-syntax commit. Fixing it changes how any piece that passes a string sounds, so it needs its own issue. The `_simple_line()` test helper hits it too.
-- **Empty values list**: shrinking a stream to `[]` still raises in `get_next_value()` (the #52 fix needs at least one item).
+- **#57: String values aren't split (found during #52)**: `Itemstream('c4 e g')` holds one item, `['c4 e g']`, instead of three. `__init__` splits the string, but the `if/else` right after it overwrites the result with `[values]`. So `a.pitches('a3 c e g')` and `Line().with_pitches('c4 d e f')` play one pitch (16.35 Hz) on every note, even though `doc/LiveCoding.md` and `CLAUDE.md` say the string form works. The bug dates to the first builder-syntax commit. Fixing it changes how any piece that passes a string sounds, so it needs its own issue. The `_simple_line()` test helper hits it too.
+- **#58: Empty values list**: shrinking a stream to `[]` still raises in `get_next_value()` (the #52 fix needs at least one item). Needs a decision on what an empty stream yields.
 
 - **#27** — Parent/child `time_limit` and `note_limit` semantics: limits are defaults not constraints; child notes are never filtered; `score_dur` can exceed parent's `time_limit`. Documented as intentional behavior; no code change planned unless a `constrain_children` flag is requested.
 
