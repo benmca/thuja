@@ -4,6 +4,22 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-14 — Optional generator name and Itemstream range (#51)
+
+Two metadata attributes that live tools (thuja-gui, benmca/thuja-gui#1) need:
+
+- **`NoteGenerator.name`**: an optional display name. Set it with `NoteGenerator(name=...)`, `Line(name='a')` (`Line.__init__` now takes `name` and passes it on), or as an attribute. Defaults to None.
+- **`Itemstream.range`**: an optional `(min, max, step)` describing the sensible editing range for a number stream, e.g. `Itemstream([1], range=(0, 1, .1))`. Metadata only: it doesn't change values, conversion, or the notetype. Defaults to None.
+
+Decisions:
+- The constructor parameter is called `range`, as the issue asked, even though it shadows the builtin inside `Itemstream.__init__`. The three mapping-list loops there now call `builtins.range` explicitly, with a comment, and a test builds a mapping stream with `range=` passed to guard it.
+- `deepcopy()` and `deepcopy_tree()` already use `copy.deepcopy`, so both attributes carry over without code changes; tests pin that.
+- No validation of `range` (shape, min < max, step > 0). The issue calls it metadata, so validation is left to the tools that read it.
+
+Tests: 13 new (`TestGeneratorName`, `TestStreamRangeOnGenerators` in `test_generator.py`; `TestItemstreamRange` in `test_itemstream.py`). 208 tests, all passing.
+
+---
+
 ## 2026-12-14 — NoteGeneratorThread.tick(score_time) (#50)
 
 `NoteGeneratorThread` now has a public `tick(score_time)` that runs exactly one pass of the thread loop: poll Link, fire a due quantized swap, fill the lookahead buffer, send due notes to Csound, and run the periodic sync probe. `run()` is now a thin loop: mark generators started, then `tick(cs.scoreTime())` and sleep until stopped. Behaviour is unchanged. This is prep work for thuja-gui (benmca/thuja-gui#1): tests there and here can step the thread deterministically with a fake Csound instead of reaching into `_fill_buffer()` and `_buffer`.

@@ -28,7 +28,8 @@ class NoteGenerator:
                  pfields=None,
                  post_processes=None,
                  init_context=None,
-                 gen_lines=None):
+                 gen_lines=None,
+                 name=None):
         """
         Initializes a Generator object.ˆ
 
@@ -42,7 +43,9 @@ class NoteGenerator:
             init_context (dict): An initial context for the generator, designed to be leveraged by post_processes but
                 can be referenced wherever. Defaults to an empty dictionary.
             gen_lines (list): A list of strings (csound score events) to append to generated score string. Defaults to an empty list.
+            name (str): An optional display name, for live tools. Defaults to None (unset).
         """
+        self.name = name
         self.start_time = start_time
         self.streams = None
         if isinstance(streams, OrderedDict):
@@ -389,8 +392,8 @@ class NoteGenerator:
 
 class Line(NoteGenerator):
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, name=None):
+        super().__init__(name=name)
         self.streams=OrderedDict([
             (keys.instrument, Itemstream([1])),
             (keys.duration, Itemstream([1])),

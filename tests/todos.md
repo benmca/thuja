@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-14 (NoteGeneratorThread.tick, #50; earlier: quantize='bar' follows lf.quantum)
+Last updated: 2026-12-14 (generator name and Itemstream range, #51; earlier: NoteGeneratorThread.tick, #50)
 
 ---
 
@@ -129,6 +129,11 @@ The following were gaps at the start of the `thuja-language` session and are now
 - Ticking at increasing score times sends every note once, at its scheduled time; `run()` sends exactly the same messages as the same tick sequence
 - Batch mode: each pre-baked note goes out once, on the first tick past its start, at p2 = 0
 - Core buffer-fill/dispatch tests (`TestBufferHelpers` fill tests, `TestStreamingChildBasic`, `TestStreamingChildNested`) now step the thread with `tick` via the `_tick_through` helper instead of calling `_fill_buffer` and reading `_buffer`
+
+**Generator `name` and Itemstream `range` (#51, 2026-12-14):**
+- `name`: None by default; set via `NoteGenerator(name=...)`, `Line(name=...)` or as an attribute; carried by `deepcopy()` and by `deepcopy_tree()` (parent and children)
+- `range`: None by default; set via the Itemstream constructor or as an attribute; leaves notetype and values alone; mapping-list streams still build when `range` is passed
+- `range` on a generator's streams doesn't change `generate_notes()` output; carried by `deepcopy()` and `deepcopy_tree()` (including children's streams)
 
 ---
 

@@ -24,7 +24,7 @@ Csound itself is installed separately (https://csound.com/download.html). Its Py
 cd tests
 sh runUnitTests.sh          # runs: uv run python -m unittest discover
 ```
-The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 195 tests as of 2026-12-14.
+The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 208 tests as of 2026-12-14.
 
 ## Core Architecture
 
@@ -55,6 +55,7 @@ There are two ways to play:
   - `path`: values wrapped in double quotes, for Csound string pfields such as sample file paths
 - Passing a string splits it on whitespace (`Itemstream('c4 e g')`).
 - `mapping_keys`/`mapping_lists` produce dict values for tuple streams. Streams are seeded and reproducible; `set_seed()` reseeds.
+- `range`: optional `(min, max, step)` editing range for live tools (`Itemstream([1], range=(0, 1, .1))`). Metadata only: generation ignores it. Default None. Because the constructor parameter shadows the builtin, `__init__` uses `builtins.range` for its own loops.
 
 **thuja/notegenerator.py**:
 - `NoteGenerator`: the base class. Its key attributes:
@@ -62,6 +63,7 @@ There are two ways to play:
   - `streams`: OrderedDict mapping pfield name → Itemstream, constant, or callable (`lambda note: ...`, evaluated after post_processes)
   - `post_processes`: callables `(note)` or `(note, context)` run after the pfields are filled. `context` is a dict that persists across notes.
   - `start_time`, `note_limit`, `time_limit` (**0 = no limit**: with both at 0 the generator runs indefinitely), `generator_dur` (relative duration for children)
+  - `name`: optional display name for live tools, set as `NoteGenerator(name=...)`, `Line(name='a')`, or an attribute. Default None.
   - `tempo_ratio`: multiplier on the Link BPM. It composes through the hierarchy, so a child at 0.5 under a parent at 1.0 gets half the BPM.
   - `generators`: child generators. A parent's limits are *defaults* for its children, not hard constraints (#27).
   - Methods: `generate_next_note()`, `generate_notes()` / `g()`, `reset_cursor(reset_streams=False)`, `deepcopy()` (children are NOT copied), `deepcopy_tree()` (children copied), `randomize()`, `set_streams_to_seed(seed)`

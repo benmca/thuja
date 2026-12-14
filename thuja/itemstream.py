@@ -1,4 +1,5 @@
 from thuja import utils
+import builtins
 import random
 import time
 
@@ -49,6 +50,9 @@ class Itemstream:
         tag (str, optional): optional tag for identifying the stream
         mapping_keys (:obj:`dict` of :obj:`str`):
         mapping_lists=None
+        range (tuple, optional): (min, max, step), the sensible editing range for a number
+            stream, for live tools. Metadata only: it doesn't change values or the notetype.
+            Default None (unset).
     """
 
     def __init__(self, values=None,
@@ -58,7 +62,8 @@ class Itemstream:
                  tag='',
                  mapping_keys=None,
                  mapping_lists=None,
-                 seed=int(time.time())):
+                 seed=int(time.time()),
+                 range=None):
 
         """Constructor"""
         # 2025.03.23: todo resolve this with calls to ItemStream ctor.
@@ -85,6 +90,7 @@ class Itemstream:
         self.current_octave = 0
         self.note_count = 0
         self.tag = tag
+        self.range = range
 
         self.current_value = None
         # save seed to repeat random operations
@@ -104,16 +110,17 @@ class Itemstream:
             map_length = 0
             map_index = 0
             # find the longest list provided in mapping lists
-            for x in range(len(mapping_lists)):
+            # builtins.range: the `range` parameter shadows the builtin here.
+            for x in builtins.range(len(mapping_lists)):
                 if len(mapping_lists[x]) > map_length:
                     map_length = len(mapping_lists[x])
                     map_index = x
 
             # create a list of dictionaries, each with the same keys as mapping_keys, and the same length as the
             #   longest list provided in mapping lists.
-            for i in range(map_length):
+            for i in builtins.range(map_length):
                 item = {}
-                for keydx in range(len(mapping_keys)):
+                for keydx in builtins.range(len(mapping_keys)):
                     key = mapping_keys[keydx]
                     item[key] = mapping_lists[keydx][i % len(mapping_lists[keydx])]
                 self.values.append(item)

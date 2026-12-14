@@ -298,5 +298,30 @@ class TestItemstreams(unittest.TestCase):
         self.assertNotEqual(draws_1, draws_2)
 
 
+class TestItemstreamRange(unittest.TestCase):
+    """Optional (min, max, step) editing range on Itemstream (#51)."""
+
+    def test_range_is_unset_by_default(self):
+        self.assertIsNone(Itemstream([1]).range)
+
+    def test_range_set_in_constructor(self):
+        self.assertEqual(Itemstream([1], range=(0, 1, .1)).range, (0, 1, .1))
+
+    def test_range_set_as_attribute(self):
+        s = Itemstream([45])
+        s.range = (0, 90, 1)
+        self.assertEqual(s.range, (0, 90, 1))
+
+    def test_range_leaves_notetype_and_values_alone(self):
+        s = Itemstream([.25, .5], range=(0, 1, .1))
+        self.assertEqual(s.notetype, notetypes.number)
+        self.assertEqual([s.get_next_value(), s.get_next_value(), s.get_next_value()], [.25, .5, .25])
+
+    def test_mapping_streams_still_build_with_range_param(self):
+        # The constructor's mapping-list code loops with the builtin range().
+        s = Itemstream(mapping_keys=['a', 'b'], mapping_lists=[[1, 2], [3]], range=(0, 10, 1))
+        self.assertEqual(s.values, [{'a': 1, 'b': 3}, {'a': 2, 'b': 3}])
+
+
 if __name__ == '__main__':
     unittest.main()

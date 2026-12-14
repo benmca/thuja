@@ -1086,5 +1086,66 @@ class TestGenerators(unittest.TestCase):
         # generator_dur child: notes at 2.0, 2.5
         self.assertEqual(b_child_times, [2.0, 2.5])
 
+
+class TestGeneratorName(unittest.TestCase):
+    """Optional display name on generators (#51)."""
+
+    def test_name_is_unset_by_default(self):
+        self.assertIsNone(NoteGenerator().name)
+        self.assertIsNone(Line().name)
+
+    def test_name_set_in_constructor(self):
+        self.assertEqual(NoteGenerator(name='drone').name, 'drone')
+        self.assertEqual(Line(name='a').name, 'a')
+
+    def test_name_set_as_attribute(self):
+        g = Line()
+        g.name = 'bass'
+        self.assertEqual(g.name, 'bass')
+
+    def test_deepcopy_carries_name(self):
+        g = Line(name='a').with_rhythm('q')
+        self.assertEqual(g.deepcopy().name, 'a')
+
+    def test_deepcopy_tree_carries_names_of_parent_and_children(self):
+        parent = Line(name='parent').with_rhythm('q')
+        parent.add_generator(Line(name='child').with_rhythm('e'))
+        copied = parent.deepcopy_tree()
+        self.assertEqual(copied.name, 'parent')
+        self.assertEqual(copied.generators[0].name, 'child')
+
+
+class TestStreamRangeOnGenerators(unittest.TestCase):
+    """Itemstream.range (#51) is metadata: copied with generators, ignored by generation."""
+
+    def _line(self, with_range):
+        g = Line().with_rhythm('q e e').with_pitches('c4 e g').with_amps(Itemstream([.5, .8]))
+        g.note_limit = 6
+        if with_range:
+            g.streams[keys.amplitude].range = (0, 1, .1)
+            g.streams[keys.pan].range = (0, 90, 1)
+        return g
+
+    def test_range_has_no_effect_on_generated_notes(self):
+        plain = self._line(with_range=False)
+        ranged = self._line(with_range=True)
+        plain.generate_notes()
+        ranged.generate_notes()
+        self.assertEqual(len(plain.notes), 6)
+        self.assertEqual(plain.notes, ranged.notes)
+
+    def test_deepcopy_carries_stream_range(self):
+        copied = self._line(with_range=True).deepcopy()
+        self.assertEqual(copied.streams[keys.amplitude].range, (0, 1, .1))
+        self.assertIsNone(copied.streams[keys.frequency].range)
+
+    def test_deepcopy_tree_carries_stream_range_in_children(self):
+        parent = self._line(with_range=True)
+        parent.add_generator(self._line(with_range=True))
+        copied = parent.deepcopy_tree()
+        self.assertEqual(copied.streams[keys.pan].range, (0, 90, 1))
+        self.assertEqual(copied.generators[0].streams[keys.pan].range, (0, 90, 1))
+
+
 if __name__ == '__main__':
     unittest.main()
