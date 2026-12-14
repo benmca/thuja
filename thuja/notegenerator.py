@@ -546,68 +546,70 @@ class NoteGeneratorThread(threading.Thread):
         self._dispatch_ahead = 0.1  # dispatch notes up to 100ms before due time
         self._probe_interval = 2.0  # seconds between sync probes
         self._last_probe_time = 0.0
+        self._last_score_time = 0.0  # batch mode: notes before this were already sent
         self._cursor_heap = []   # (cur_time, cursor_index, generator) min-heap
         self._cursors = []       # flat list of all generators (parent + children)
         return
 
     def run(self):
-        g = self.g
-        cs = self.cs
-        cpt = self.cpt
-        sleep_interval = self.sleep_interval
         for gen in self._generators:
             gen.thread_started = True
-
-        arbitrary_score_time = 0
         while not self.stop_event.is_set():
-            score_time = cs.scoreTime()
-
-            self._poll_link()
-            self._check_pending_swap()
-
-            if self._streaming:
-                self._fill_buffer(score_time + self._lookahead_secs)
-                while self._buffer and self._buffer[0][0] <= score_time + self._dispatch_ahead:
-                    start, note_str = self._buffer.popleft()
-                    n = note_str.split()
-                    n[1] = '{:.6f}'.format(max(0.0, start - score_time))
-                    cpt.inputMessage('\t'.join(n))
-                    beat_at_sched = self.link_follower.current_beat(start) if self.link_follower else None
-                    # if beat_at_sched is not None:
-                    #     print("[dispatch] sched={:.4f} score={:.4f} beat={:.4f} beat%1={:.4f}".format(
-                    #         start, score_time, beat_at_sched, beat_at_sched % 1), flush=True)
-            else:
-                if not self.lock.locked():
-                    self.lock.acquire()
-                    for note in [note for note in g.notes if
-                                 float(note.split()[1]) >= arbitrary_score_time and float(note.split()[1]) < score_time]:
-                        n = note.split()
-                        n[1] = '0.0'
-                        cpt.inputMessage('\t'.join(n))
-                    self.lock.release()
-
-            # Periodic sync probe: compare our model against fresh carabiner data
-            if self.link_follower is not None and self._streaming:
-                if score_time - self._last_probe_time >= self._probe_interval:
-                    self._last_probe_time = score_time
-                    mono_before = time.monotonic()
-                    score_before = self._csound_time()
-                    model_b, probe_b, delta, drained_b, drained_a, rtt = self.link_follower.probe_sync(score_before)
-                    model_recv = self.link_follower.current_beat(score_before + rtt)
-                    model_mid = self.link_follower.current_beat(score_before + rtt / 2.0)
-                    delta_recv = model_recv - probe_b
-                    delta_mid = model_mid - probe_b
-                    bpm = self.link_follower.bpm
-                    # print("[probe] score={:.4f} bpm={:.0f} rtt={:.3f}ms | delta_send={:+.3f}ms delta_mid={:+.3f}ms delta_recv={:+.3f}ms".format(
-                    #     score_time, bpm, rtt * 1000,
-                    #     delta * 60000.0 / bpm,
-                    #     delta_mid * 60000.0 / bpm,
-                    #     delta_recv * 60000.0 / bpm), flush=True)
-
-            arbitrary_score_time = score_time
-            time.sleep(sleep_interval)
-
+            self.tick(self.cs.scoreTime())
+            time.sleep(self.sleep_interval)
         self.stop_event.clear()
+
+    def tick(self, score_time):
+        """Run one pass of the thread loop at Csound score time `score_time`.
+
+        Polls Link, fires a due quantized swap, fills the lookahead buffer
+        (streaming) and sends every note that is due to Csound. run() calls
+        this in its loop; tests call it directly to step the thread
+        deterministically.
+        """
+        self._poll_link()
+        self._check_pending_swap()
+
+        if self._streaming:
+            self._fill_buffer(score_time + self._lookahead_secs)
+            while self._buffer and self._buffer[0][0] <= score_time + self._dispatch_ahead:
+                start, note_str = self._buffer.popleft()
+                n = note_str.split()
+                n[1] = '{:.6f}'.format(max(0.0, start - score_time))
+                self.cpt.inputMessage('\t'.join(n))
+                beat_at_sched = self.link_follower.current_beat(start) if self.link_follower else None
+                # if beat_at_sched is not None:
+                #     print("[dispatch] sched={:.4f} score={:.4f} beat={:.4f} beat%1={:.4f}".format(
+                #         start, score_time, beat_at_sched, beat_at_sched % 1), flush=True)
+        else:
+            if not self.lock.locked():
+                self.lock.acquire()
+                for note in [note for note in self.g.notes if
+                             float(note.split()[1]) >= self._last_score_time and float(note.split()[1]) < score_time]:
+                    n = note.split()
+                    n[1] = '0.0'
+                    self.cpt.inputMessage('\t'.join(n))
+                self.lock.release()
+
+        # Periodic sync probe: compare our model against fresh carabiner data
+        if self.link_follower is not None and self._streaming:
+            if score_time - self._last_probe_time >= self._probe_interval:
+                self._last_probe_time = score_time
+                mono_before = time.monotonic()
+                score_before = self._csound_time()
+                model_b, probe_b, delta, drained_b, drained_a, rtt = self.link_follower.probe_sync(score_before)
+                model_recv = self.link_follower.current_beat(score_before + rtt)
+                model_mid = self.link_follower.current_beat(score_before + rtt / 2.0)
+                delta_recv = model_recv - probe_b
+                delta_mid = model_mid - probe_b
+                bpm = self.link_follower.bpm
+                # print("[probe] score={:.4f} bpm={:.0f} rtt={:.3f}ms | delta_send={:+.3f}ms delta_mid={:+.3f}ms delta_recv={:+.3f}ms".format(
+                #     score_time, bpm, rtt * 1000,
+                #     delta * 60000.0 / bpm,
+                #     delta_mid * 60000.0 / bpm,
+                #     delta_recv * 60000.0 / bpm), flush=True)
+
+        self._last_score_time = score_time
 
     def gen(self, quantize=None, generator=None, reset_streams=False):
         """Regenerate notes.

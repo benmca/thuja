@@ -51,6 +51,28 @@ def _make_streaming_thread(g, current_score_time=0.0):
     return t, cs_mock
 
 
+def _tick_through(t, cs, until=None, step=0.05, times=None):
+    """Tick t at score times 0, step, 2*step, ... up to `until`, or at `times`.
+
+    Returns every note sent to Csound as (absolute_start, message), where
+    absolute_start is the tick's score time plus the note's relative p2.
+    """
+    sent = []
+    now = [0.0]
+
+    def record(msg):
+        sent.append((now[0] + float(msg.split('\t')[1]), msg))
+    t.cpt.inputMessage.side_effect = record
+
+    if times is None:
+        times = [i * step for i in range(int(round(until / step)) + 1)]
+    for score_time in times:
+        now[0] = score_time
+        cs.scoreTime.return_value = score_time
+        t.tick(score_time)
+    return sent
+
+
 # ---------------------------------------------------------------------------
 # generate_next_note() equivalence with generate_notes()
 # ---------------------------------------------------------------------------
@@ -168,23 +190,22 @@ class TestResetCursor(unittest.TestCase):
 
 class TestBufferHelpers(unittest.TestCase):
 
-    def test_fill_buffer_generates_notes(self):
+    def test_tick_sends_only_notes_within_dispatch_window(self):
         g = _simple_generator(note_limit=0, tempo=120)
         g.time_limit = 10.0
         t, cs = _make_streaming_thread(g)
-        t._fill_buffer(2.0)
-        self.assertGreater(len(t._buffer), 0)
-        # All notes in buffer should have start_time < 2.0 + one rhythm duration
-        for start, _ in t._buffer:
-            self.assertLess(start, 2.5)
+        sent = _tick_through(t, cs, until=2.0)
+        # Quarters at 120 bpm; by score time 2.0 the 100 ms window reaches 2.1.
+        self.assertEqual([round(s, 6) for s, _ in sent], [0.0, 0.5, 1.0, 1.5, 2.0])
 
-    def test_fill_buffer_stops_at_target(self):
+    def test_tick_generates_one_lookahead_ahead(self):
         g = _simple_generator(note_limit=0, tempo=120)
         g.time_limit = 100.0
         t, cs = _make_streaming_thread(g)
-        t._fill_buffer(2.0)
-        # g.cur_time should be at or just past 2.0
+        t.tick(0.0)
+        # Lookahead is 2 s: the cursor is at or just past 2.0
         self.assertGreaterEqual(g.cur_time, 2.0)
+        self.assertLess(g.cur_time, 2.5)
 
     def test_flush_stale_buffer_removes_future_notes(self):
         g = _simple_generator(note_limit=0, tempo=120)
@@ -371,30 +392,29 @@ class TestStreamingChildBasic(unittest.TestCase):
 
     def test_parent_and_child_interleaved(self):
         parent, child = _parent_with_child(parent_time_limit=3.0)
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(3.0)
-        notes = list(t._buffer)
-        self.assertGreater(len(notes), 0)
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=3.0)
+        self.assertGreater(len(sent), 0)
         instruments = set()
-        for _, note_str in notes:
+        for _, note_str in sent:
             instruments.add(note_str.split()[0])
         self.assertIn('i1', instruments)
         self.assertIn('i2', instruments)
 
     def test_notes_in_start_time_order(self):
         parent, child = _parent_with_child(parent_time_limit=3.0)
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(3.0)
-        times = [start for start, _ in t._buffer]
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=3.0)
+        times = [start for start, _ in sent]
         self.assertEqual(times, sorted(times))
 
     def test_child_offset_start_time(self):
         parent, child = _parent_with_child(
             parent_time_limit=5.0, child_start_time=2.0)
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(5.0)
-        child_starts = [start for start, n in t._buffer if n.startswith('i2')]
-        parent_starts = [start for start, n in t._buffer if n.startswith('i1')]
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=5.0)
+        child_starts = [start for start, n in sent if n.startswith('i2')]
+        parent_starts = [start for start, n in sent if n.startswith('i1')]
         self.assertGreater(len(child_starts), 0)
         self.assertGreater(len(parent_starts), 0)
         self.assertGreaterEqual(child_starts[0], 2.0 - 1e-9)
@@ -402,18 +422,18 @@ class TestStreamingChildBasic(unittest.TestCase):
 
     def test_child_inherits_parent_time_limit(self):
         parent, child = _parent_with_child(parent_time_limit=2.0)
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(5.0)
-        child_starts = [start for start, n in t._buffer if n.startswith('i2')]
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=5.0)
+        child_starts = [start for start, n in sent if n.startswith('i2')]
         if child_starts:
             self.assertLess(max(child_starts), 2.0 + 1e-9)
 
     def test_child_with_generator_dur(self):
         parent, child = _parent_with_child(
             parent_time_limit=10.0, child_start_time=1.0, child_generator_dur=2.0)
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(10.0)
-        child_starts = [start for start, n in t._buffer if n.startswith('i2')]
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=10.0)
+        child_starts = [start for start, n in sent if n.startswith('i2')]
         self.assertGreater(len(child_starts), 0)
         # generator_dur=2 means time_limit = start_time + 2 = 3.0
         self.assertLess(max(child_starts), 3.0 + 1e-9)
@@ -425,16 +445,14 @@ class TestStreamingChildBasic(unittest.TestCase):
         batch_notes = sorted(parent_batch.notes, key=lambda n: float(n.split()[1]))
 
         parent_stream, child_stream = _parent_with_child(parent_time_limit=4.0)
-        t, _ = _make_streaming_thread(parent_stream)
-        t._fill_buffer(4.0)
-        stream_notes = [n for _, n in t._buffer]
+        t, cs = _make_streaming_thread(parent_stream)
+        sent = _tick_through(t, cs, until=4.0)
 
-        self.assertEqual(len(batch_notes), len(stream_notes))
-        for b, s in zip(batch_notes, stream_notes):
+        self.assertEqual(len(batch_notes), len(sent))
+        for b, (start, msg) in zip(batch_notes, sent):
             b_fields = b.strip().split()
-            s_fields = s.strip().split()
-            self.assertEqual(b_fields[0], s_fields[0])
-            self.assertAlmostEqual(float(b_fields[1]), float(s_fields[1]), places=5)
+            self.assertEqual(b_fields[0], msg.split()[0])
+            self.assertAlmostEqual(float(b_fields[1]), start, places=5)
 
 
 class TestStreamingChildNested(unittest.TestCase):
@@ -460,9 +478,9 @@ class TestStreamingChildNested(unittest.TestCase):
         parent, child = _parent_with_child(
             parent_time_limit=5.0, child_start_time=0.5)
         child.add_generator(self._make_grandchild(start_time=1.0))
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(5.0)
-        instruments = set(n.split()[0] for _, n in t._buffer)
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=5.0)
+        instruments = set(n.split()[0] for _, n in sent)
         self.assertIn('i1', instruments)
         self.assertIn('i2', instruments)
         self.assertIn('i3', instruments)
@@ -472,9 +490,9 @@ class TestStreamingChildNested(unittest.TestCase):
         parent, child = _parent_with_child(
             parent_time_limit=5.0, child_start_time=1.0)
         child.add_generator(self._make_grandchild(start_time=0.5))
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(5.0)
-        gc_starts = [start for start, n in t._buffer if n.startswith('i3')]
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=5.0)
+        gc_starts = [start for start, n in sent if n.startswith('i3')]
         self.assertGreater(len(gc_starts), 0)
         self.assertAlmostEqual(gc_starts[0], 1.5, places=5)
 
@@ -482,9 +500,9 @@ class TestStreamingChildNested(unittest.TestCase):
         """Grandchild with no time_limit inherits from child, which inherits from parent."""
         parent, child = _parent_with_child(parent_time_limit=3.0)
         child.add_generator(self._make_grandchild(start_time=0.0))
-        t, _ = _make_streaming_thread(parent)
-        t._fill_buffer(10.0)
-        gc_starts = [start for start, n in t._buffer if n.startswith('i3')]
+        t, cs = _make_streaming_thread(parent)
+        sent = _tick_through(t, cs, until=10.0)
+        gc_starts = [start for start, n in sent if n.startswith('i3')]
         if gc_starts:
             self.assertLess(max(gc_starts), 3.0 + 1e-9)
 
@@ -842,6 +860,77 @@ class TestMultiGenerator(unittest.TestCase):
         t._update_tempos(100.0)
         self.assertAlmostEqual(g1.streams[keys.rhythm].tempo, 100.0)
         self.assertAlmostEqual(g2.streams[keys.rhythm].tempo, 50.0)
+
+
+
+# ---------------------------------------------------------------------------
+# tick(score_time): one pass of the thread loop, stepped deterministically
+# ---------------------------------------------------------------------------
+
+class TestTick(unittest.TestCase):
+
+    def test_tick_sends_due_notes_with_relative_start(self):
+        # Quarters at 120 bpm: notes at 0.0, 0.5, 1.0, ...
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 10.0
+        t, cs = _make_streaming_thread(g)
+        cs.scoreTime.return_value = 0.45
+        t.tick(0.45)
+        # The note at 0.0 is overdue (sent at offset 0), the note at 0.5 is
+        # within the 100 ms dispatch window (sent at offset 0.05).
+        msgs = [c.args[0].split('\t') for c in t.cpt.inputMessage.call_args_list]
+        self.assertEqual(len(msgs), 2)
+        self.assertEqual(msgs[0][0], 'i1')
+        self.assertAlmostEqual(float(msgs[0][1]), 0.0)
+        self.assertAlmostEqual(float(msgs[1][1]), 0.05)
+
+    def test_ticking_sends_every_note_at_its_scheduled_time(self):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 3.0
+        t, cs = _make_streaming_thread(g)
+        sent = _tick_through(t, cs, until=5.0)
+        starts = [round(s, 6) for s, _ in sent]
+        self.assertEqual(starts, [0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
+
+    def test_run_sends_the_same_notes_as_ticking(self):
+        times = [i * 0.05 for i in range(80)]
+
+        def make():
+            g = _simple_generator(note_limit=0, tempo=120)
+            g.time_limit = 3.0
+            return _make_streaming_thread(g)
+
+        ran, ran_cs = make()
+        ticks = iter(times)
+
+        def next_score_time():
+            try:
+                return next(ticks)
+            except StopIteration:
+                ran.stop_event.set()
+                return times[-1]
+        ran_cs.scoreTime.side_effect = next_score_time
+        ran.sleep_interval = 0
+        ran.run()
+
+        ticked, ticked_cs = make()
+        # run() makes one more pass after the times run out
+        _tick_through(ticked, ticked_cs, times=times + [times[-1]])
+
+        self.assertEqual(ran.cpt.inputMessage.call_args_list,
+                         ticked.cpt.inputMessage.call_args_list)
+        self.assertEqual(len(ran.cpt.inputMessage.call_args_list), 6)
+
+    def test_tick_in_batch_mode_sends_notes_once_at_offset_zero(self):
+        g = _simple_generator(note_limit=4, tempo=120)   # notes at 0, .5, 1, 1.5
+        g.generate_notes()
+        cs = MagicMock()
+        t = NoteGeneratorThread(g, cs, MagicMock(), streaming=False)
+        sent = _tick_through(t, cs, times=[0.0, 0.6, 0.7, 2.0])
+        # Each note goes out once, on the first tick past its start, at p2 = 0,
+        # so its absolute send time is the tick's score time.
+        self.assertEqual([s for s, _ in sent], [0.6, 0.6, 2.0, 2.0])
+        self.assertTrue(all(msg.split('\t')[1] == '0.0' for _, msg in sent))
 
 
 if __name__ == '__main__':

@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-11 (quantize='bar' follows lf.quantum; earlier: doc audit)
+Last updated: 2026-12-14 (NoteGeneratorThread.tick, #50; earlier: quantize='bar' follows lf.quantum)
 
 ---
 
@@ -124,6 +124,12 @@ The following were gaps at the start of the `thuja-language` session and are now
 - `add_generator(quantize='bar')` passes `lf.quantum` (3/4 case); picks up a live `lf.quantum` change; integer quantize stays a beat count
 - `gen(quantize='bar')` passes `lf.quantum` in streaming and batch mode
 
+**NoteGeneratorThread.tick(score_time) (#50, 2026-12-14):**
+- `tick` sends due notes with p2 relative to score time (overdue notes at 0, notes in the 100 ms window at their offset)
+- Ticking at increasing score times sends every note once, at its scheduled time; `run()` sends exactly the same messages as the same tick sequence
+- Batch mode: each pre-baked note goes out once, on the first tick past its start, at p2 = 0
+- Core buffer-fill/dispatch tests (`TestBufferHelpers` fill tests, `TestStreamingChildBasic`, `TestStreamingChildNested`) now step the thread with `tick` via the `_tick_through` helper instead of calling `_fill_buffer` and reading `_buffer`
+
 ---
 
 ## Outstanding Gaps
@@ -139,6 +145,8 @@ These are behaviors of the streaming `NoteGeneratorThread` that live-coding snip
 **C. Replaced rhythm stream ignores Link BPM until `update_tempos()`.** `a.rhythms(...)` on a live voice installs a stream at its constructor tempo. Consider syncing in `Line.rhythms()`/`set_stream()` when `thread_started`, or keep it documented.
 
 **D. `reset_cursor()` called directly on a live voice.** Known to cause a burst of past notes (`olallan/260-live-ableton.py` does this). Could become a guard or warning when `thread_started`.
+
+**E. Remaining streaming tests still reach into private buffer methods.** `TestStreamingTempoChange`, `TestStreamingGen`, `TestStreamingChildReset` and `TestMultiGenerator` call `_fill_buffer()` and read `_buffer`. They could step the thread with `tick` (#50) and assert on what reaches `cpt.inputMessage`. The `TestBufferHelpers` flush and fast-forward tests also use them, but they test those helpers directly, so they may be worth keeping as they are.
 
 
 ### Lower Priority (0–4 files in wild)

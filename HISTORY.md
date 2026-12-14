@@ -4,6 +4,19 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-14 — NoteGeneratorThread.tick(score_time) (#50)
+
+`NoteGeneratorThread` now has a public `tick(score_time)` that runs exactly one pass of the thread loop: poll Link, fire a due quantized swap, fill the lookahead buffer, send due notes to Csound, and run the periodic sync probe. `run()` is now a thin loop: mark generators started, then `tick(cs.scoreTime())` and sleep until stopped. Behaviour is unchanged. This is prep work for thuja-gui (benmca/thuja-gui#1): tests there and here can step the thread deterministically with a fake Csound instead of reaching into `_fill_buffer()` and `_buffer`.
+
+Details:
+- Batch mode's `arbitrary_score_time` local, the time of the previous pass, became `self._last_score_time` (initialised to 0.0) so it survives between `tick` calls.
+- `tick` reads `self.g`, `self.cs` and `self.cpt` on each pass. `run()` used to capture them once at start. `add_generator()` (when there was no generator) and `remove_generator()` can reassign `self.g`, so a batch-mode thread now plays the new `self.g` where it used to keep playing the old one. That's the more sensible behaviour, and in practice batch mode is driven through `gen()`, which never reassigns `self.g`.
+- `tick` doesn't set `thread_started` on the generators; `run()` still does that once before looping. Nothing in `thuja/` reads the flag today, but a caller that only ticks (e.g. thuja-gui tests) will see it as False.
+
+Tests: 4 new in `TestTick` (relative dispatch offsets, every note sent at its scheduled time, `run()` sends the same messages as an equivalent tick sequence, batch mode). A `_tick_through(t, cs, until)` helper steps a thread every 50 ms and returns `(absolute_start, message)` for each note sent. The core buffer-fill and child-interleaving tests now use it; `test_streaming_matches_batch` compares absolute send times with batch start times. The remaining private-buffer tests are tracked as gap E in `tests/todos.md`. 195 tests, all passing.
+
+---
+
 ## 2026-12-11 — Fix: quantize='bar' now follows LinkFollower.quantum
 
 `NoteGeneratorThread.add_generator()` and both branches of `gen()` (streaming and batch) mapped quantize values with `{'beat': 1, 'bar': 4}`. That made `'bar'` always 4 beats and silently ignored `LinkFollower.quantum`, so in a 3/4 or 6/8 session `quantize='bar'` landed off Ableton's downbeats. The docs said `lf.quantum` controlled it.
