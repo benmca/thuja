@@ -4,6 +4,14 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-14 — AGENTS.md as the agent instructions; PR review comment convention
+
+**Agent-neutral instructions.** The former `CLAUDE.md` is now `AGENTS.md`, the file Codex and OpenCode read, so models used through OpenCode such as Qwen get it too. `CLAUDE.md` is a one-line `@AGENTS.md` import, so Claude Code reads the same text. This matches thuja-gui, which already used the pattern. Edit `AGENTS.md` only.
+
+**Review convention.** `AGENTS.md` gains a `### PR review comments` subsection under Agent skills: review findings go on a PR as one review comment whose body is a checklist with `file:line` references, never as inline comments. Agents check the PR's existing comments for overlap and confirm line numbers before posting. The built-in `/code-review --comment` posts inline, so it is run without `--comment` and its findings are posted by hand. This came out of the PR #59 review. It was previously only in machine-local Claude memory, so it now lives in the repo to apply on any machine. thuja-gui's `AGENTS.md` got the same text. No code changes.
+
+---
+
 ## 2026-12-14 — Itemstream survives a shrinking values list (#52)
 
 Editing a stream's `values` during playback (a REPL `s.values.pop()` or a thuja-gui edit, benmca/thuja-gui#1) could crash the note thread. If the position pointed past the new end, `get_next_value()` raised `IndexError`. Heap streams were worse: history entries past the new end meant `len(heapdict)` could never equal `len(values)`, so the heap never refilled and the draw loop spun forever.
