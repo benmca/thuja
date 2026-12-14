@@ -323,5 +323,107 @@ class TestItemstreamRange(unittest.TestCase):
         self.assertEqual(s.values, [{'a': 1, 'b': 3}, {'a': 2, 'b': 3}])
 
 
+class ShrinksAfterLengthCheck(list):
+    """Stands in for the console thread popping between the note thread's length check
+    and its read: once armed, the next len() returns the old length, then pops."""
+    armed = False
+
+    def __len__(self):
+        n = super().__len__()
+        if self.armed:
+            self.armed = False
+            self.pop()
+        return n
+
+
+class TestItemstreamShrink(unittest.TestCase):
+    """#52: a live edit can shrink a stream's values under its current position."""
+
+    def test_shrink_between_length_check_and_read_doesnt_raise(self):
+        s = Itemstream(ShrinksAfterLengthCheck([1, 2, 3, 4]))
+        self.assertEqual([s.get_next_value() for _ in range(3)], [1, 2, 3])
+        s.values.armed = True
+        self.assertEqual([s.get_next_value() for _ in range(4)], [1, 2, 3, 1])
+
+    def test_chord_shrink_between_length_check_and_read_doesnt_raise(self):
+        s = Itemstream([0, ShrinksAfterLengthCheck([1, 2, 3])])
+        self.assertEqual([s.get_next_value() for _ in range(3)], [0, 1, 2])
+        s.values[1].armed = True  # 3 disappears just after the chord's length is checked
+        self.assertEqual([s.get_next_value() for _ in range(3)], [0, 1, 2])
+
+    def test_current_item_survives_shrink_between_length_check_and_read(self):
+        s = Itemstream(ShrinksAfterLengthCheck(['a', 'b', 'c']))
+        s.get_next_value()
+        s.get_next_value()
+        s.values.armed = True
+        self.assertEqual(s.current_item(), 'a')
+
+    def test_sequence_wraps_to_start_when_list_shrinks_under_position(self):
+        s = Itemstream([1, 2, 3, 4])
+        self.assertEqual([s.get_next_value() for _ in range(3)], [1, 2, 3])
+        # position is now on 4; remove it in place
+        s.values.pop()
+        self.assertEqual([s.get_next_value() for _ in range(4)], [1, 2, 3, 1])
+
+    def test_random_draws_stay_within_shrunk_list(self):
+        # Across seeds, the random position usually lands past the new end.
+        for seed in range(20):
+            s = Itemstream(list(range(10)), streammode=streammodes.random, seed=seed)
+            s.get_next_value()
+            s.values = ['x', 'y']
+            draws = {s.get_next_value() for _ in range(50)}
+            self.assertTrue(draws <= {'x', 'y'}, f'seed {seed}: {draws}')
+
+    def assertHeapPasses(self, draws, items):
+        """draws = the rest of an interrupted pass (distinct items), then whole passes,
+        each visiting every item once."""
+        n = len(items)
+        for offset in range(n + 1):
+            head, rest = draws[:offset], draws[offset:]
+            if len(set(head)) != len(head):
+                continue
+            chunks = [rest[i:i + n] for i in range(0, len(rest), n)]
+            if all(sorted(c) == sorted(items) for c in chunks if len(c) == n) \
+                    and all(len(set(c)) == len(c) for c in chunks):
+                return
+        self.fail(f'not heap passes over {items}: {draws}')
+
+    def test_heap_visits_each_remaining_item_once_per_pass_after_shrink(self):
+        for seed in range(20):
+            s = Itemstream(['a', 'b', 'c', 'd', 'e', 'f'], streammode=streammodes.heap, seed=seed)
+            for _ in range(4):
+                s.get_next_value()
+            del s.values[3:]
+            draws = [s.get_next_value() for _ in range(15)]
+            self.assertTrue(set(draws) <= {'a', 'b', 'c'}, f'seed {seed}: {draws}')
+            self.assertHeapPasses(draws, ['a', 'b', 'c'])
+
+    def test_polling_current_item_after_shrink_doesnt_shift_seeded_draws(self):
+        for mode in (streammodes.heap, streammodes.random):
+            for seed in range(10):
+                polled = Itemstream(list('abcdef'), streammode=mode, seed=seed)
+                plain = Itemstream(list('abcdef'), streammode=mode, seed=seed)
+                for s in (polled, plain):
+                    for _ in range(4):
+                        s.get_next_value()
+                    del s.values[3:]
+                peeks = [polled.current_item() for _ in range(5)]
+                self.assertEqual(len(set(peeks)), 1)  # a peek doesn't move on
+                self.assertEqual([polled.get_next_value() for _ in range(12)],
+                                 [plain.get_next_value() for _ in range(12)], f'{mode} seed {seed}')
+
+    def test_chord_shrunk_under_its_chord_position_finishes_and_moves_on(self):
+        s = Itemstream([[1, 2, 3], 4])
+        self.assertEqual([s.get_next_value(), s.get_next_value()], [1, 2])
+        s.values[0].pop()  # chord is now [1, 2]; both already played
+        self.assertEqual([s.get_next_value() for _ in range(4)], [4, 1, 2, 4])
+
+    def test_list_shrunk_mid_chord_restarts_at_wrapped_chord(self):
+        s = Itemstream([5, [1, 2, 3]])
+        self.assertEqual([s.get_next_value() for _ in range(3)], [5, 1, 2])
+        s.values[:] = [[7, 8]]  # position 1 is gone; 3 was mid-chord
+        self.assertEqual([s.get_next_value() for _ in range(4)], [7, 8, 7, 8])
+
+
 if __name__ == '__main__':
     unittest.main()

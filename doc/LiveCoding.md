@@ -109,6 +109,7 @@ All of these assume streaming mode (`streaming=True`), which every Link-era piec
 | Start a voice | `t.add_generator(a, quantize='bar')` (`'beat'`, `'bar'` = `lf.quantum` beats, or an integer N beats) | next boundary |
 | Stop a voice | `t.remove_generator(a)` | immediately (buffered notes are flushed) |
 | Change a stream | `a.pitches(...)`, `a.rhythms(...)` (then `t.update_tempos()` under Link), `a.amps(.5)`, `a.pan(80)`, `a.durs(...)`, `a.pct(...)`, `a.set_stream('atck', .001)` | within `lookahead_secs` (2 s by default) |
+| Edit a stream's list in place | `a.streams[keys.frequency].values.pop()`, `...values[2] = 'g4'`, `...values[:] = [...]`. Shrinking is safe: a position past the new end wraps (sequence) or is re-drawn (random, heap), and a shrunk chord moves on (the next note starts after the chord). Don't empty the list (#58). | within `lookahead_secs` |
 | Make the change land now | `t.gen()`, or `t.gen(generator=a)` for one voice | next beat |
 | Make the change land on a bar | `t.gen(quantize='bar')` | next bar |
 | Restart the pattern from the top | `t.gen(generator=a, reset_streams=True)` | next beat |

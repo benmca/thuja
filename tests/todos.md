@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-14 (generator name and Itemstream range, #51; earlier: NoteGeneratorThread.tick, #50)
+Last updated: 2026-12-14 (Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -135,6 +135,17 @@ The following were gaps at the start of the `thuja-language` session and are now
 - `range`: None by default; set via the Itemstream constructor or as an attribute; leaves notetype and values alone; mapping-list streams still build when `range` is passed
 - `range` on a generator's streams doesn't change `generate_notes()` output; carried by `deepcopy()` and `deepcopy_tree()` (including children's streams)
 
+**Itemstream survives a shrinking values list (#52, 2026-12-14):**
+- Sequence: shrinking the list in place under the position wraps the next draw to the start
+- Random: after reassigning `values` to a shorter list, draws stay within it
+- Heap: after shrinking, the interrupted pass finishes with distinct items and each later pass visits every remaining item once (previously an infinite loop)
+- Chords: a chord shrunk under its chord position counts as finished and the stream moves on; a list shrunk mid-chord restarts cleanly at the chord the position wraps to
+- A `Line` voice keeps generating notes after a live edit drops the pitch it was about to play
+- A chord keeps playing (remaining notes share a start time) after the rhythm stream shrinks under its position
+- A chord cut short by a live edit still advances time: the next item starts after the chord, not inside it
+- A shrink between the note thread's length check and its read (simulated with a list that pops itself after `len()`) doesn't raise, for plain items, chord notes and `current_item()`
+- Polling `current_item()` after a shrink doesn't shift seeded random/heap draws
+
 ---
 
 ## Outstanding Gaps
@@ -183,6 +194,9 @@ The heap bug fix (PR #38) ensures correct behavior, but no test verifies the bou
 ---
 
 ## Open Bugs
+
+- **#57: String values aren't split (found during #52)**: `Itemstream('c4 e g')` holds one item, `['c4 e g']`, instead of three. `__init__` splits the string, but the `if/else` right after it overwrites the result with `[values]`. So `a.pitches('a3 c e g')` and `Line().with_pitches('c4 d e f')` play one pitch (16.35 Hz) on every note, even though `doc/LiveCoding.md` and `CLAUDE.md` say the string form works. The bug dates to the first builder-syntax commit. Fixing it changes how any piece that passes a string sounds, so it needs its own issue. The `_simple_line()` test helper hits it too.
+- **#58: Empty values list**: shrinking a stream to `[]` still raises in `get_next_value()` (the #52 fix needs at least one item). Needs a decision on what an empty stream yields.
 
 - **#27** — Parent/child `time_limit` and `note_limit` semantics: limits are defaults not constraints; child notes are never filtered; `score_dur` can exceed parent's `time_limit`. Documented as intentional behavior; no code change planned unless a `constrain_children` flag is requested.
 

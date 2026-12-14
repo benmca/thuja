@@ -102,6 +102,38 @@ class TestGenerateNextNote(unittest.TestCase):
             self.assertIsNotNone(g.generate_next_note())
         self.assertIsNone(g.generate_next_note())
 
+    def test_voice_keeps_playing_after_live_edit_shrinks_a_stream(self):
+        """#52: removing the item a stream is about to play mustn't crash the voice."""
+        g = Line().with_instr(1).with_rhythm('q').with_amps(1).with_pitches(['c4', 'd', 'e', 'f'])
+        freq = lambda note: float(note.split('\t')[4])
+        played = [freq(g.generate_next_note()) for _ in range(3)]  # c4 d e
+        g.streams[keys.frequency].values.pop()  # drop f, the next pitch due
+        played += [freq(g.generate_next_note()) for _ in range(4)]
+        expected = [261.63, 293.66, 329.63, 261.63, 293.66, 329.63, 261.63]
+        for got, want in zip(played, expected):
+            self.assertAlmostEqual(got, want, places=1)
+
+    def test_chord_keeps_playing_after_live_edit_shrinks_the_rhythm_stream(self):
+        """#52: chord notes re-read the rhythm stream's current item; it must be in range."""
+        g = Line().with_instr(1).with_rhythm(['q', 'e', 's']).with_amps(1) \
+            .with_pitches(['c4', ['d', 'f', 'a']])
+        g.generate_next_note()  # c4, rhythm q
+        g.generate_next_note()  # d, first chord note, rhythm e; rhythm position now on s
+        del g.streams[keys.rhythm].values[1:]  # only q is left
+        starts = [float(g.generate_next_note().split('\t')[1]) for _ in range(3)]  # f, a, c4
+        self.assertEqual(starts[0], starts[1])  # rest of the chord sounds together
+        self.assertGreater(starts[2], starts[1])
+
+    def test_chord_cut_short_by_live_edit_still_advances_time(self):
+        """#52 review: the item after a shrunk chord starts after the chord, not inside it."""
+        g = Line().with_instr(1).with_rhythm(['q']).with_amps(1) \
+            .with_pitches(['c4', ['d', 'f', 'a'], 'g'])
+        start = lambda note: float(note.split('\t')[1])
+        starts = [start(g.generate_next_note()) for _ in range(3)]  # c4, d, f
+        g.streams[keys.frequency].values[1].pop()  # chord is now [d, f]: both played
+        starts.append(start(g.generate_next_note()))  # g
+        self.assertEqual(starts, [0.0, 0.5, 0.5, 1.0])
+
     def test_next_note_advances_cur_time(self):
         g = _simple_generator(note_limit=4, tempo=120)
         g.generate_next_note()

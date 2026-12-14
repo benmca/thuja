@@ -192,6 +192,15 @@ class NoteGenerator:
         if self.note_limit > 0 and self.note_count >= self.note_limit:
             return None
 
+        # A live edit can cut a chord short (#52). Its last note was played without
+        #   advancing time, so advance now, before this note's start time is fixed.
+        chord_cut_short = False
+        for stream in self.streams.values():
+            if isinstance(stream, Itemstream) and stream.fit_position():
+                chord_cut_short = True
+        if chord_cut_short and isinstance(self.streams.get(keys.rhythm), Itemstream):
+            self.cur_time = self.cur_time + self.streams[keys.rhythm].get_next_value()
+
         note = Event(pfields=self.pfields, start_time=self.cur_time)
         note_is_chording = False
         rhythm = None
@@ -231,13 +240,14 @@ class NoteGenerator:
             else:
                 pass
         else:
-            if isinstance(self.streams[keys.rhythm].values[self.streams[keys.rhythm].index], list):
+            rhythm_item = self.streams[keys.rhythm].current_item()
+            if isinstance(rhythm_item, list):
                 print("in chording case, rhythm stream must be a flat list - current value is a list (Nested list case)")
                 assert False
             tempo = self.streams[keys.rhythm].tempo
             if isinstance(self.streams[keys.rhythm].tempo, list):
                 tempo = self.streams[keys.rhythm].tempo[self.streams[keys.rhythm].note_count % len(self.streams[keys.rhythm].tempo)]
-            note.rhythm = utils.rhythm_to_duration(self.streams[keys.rhythm].values[self.streams[keys.rhythm].index], tempo)
+            note.rhythm = utils.rhythm_to_duration(rhythm_item, tempo)
 
         for key in self.streams.keys():
             if key is not keys.rhythm and key in note.pfields:
