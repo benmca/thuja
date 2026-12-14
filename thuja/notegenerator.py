@@ -192,6 +192,15 @@ class NoteGenerator:
         if self.note_limit > 0 and self.note_count >= self.note_limit:
             return None
 
+        # A live edit can cut a chord short (#52). Its last note was played without
+        #   advancing time, so advance now, before this note's start time is fixed.
+        chord_cut_short = False
+        for stream in self.streams.values():
+            if isinstance(stream, Itemstream) and stream.fit_position():
+                chord_cut_short = True
+        if chord_cut_short and isinstance(self.streams.get(keys.rhythm), Itemstream):
+            self.cur_time = self.cur_time + self.streams[keys.rhythm].get_next_value()
+
         note = Event(pfields=self.pfields, start_time=self.cur_time)
         note_is_chording = False
         rhythm = None

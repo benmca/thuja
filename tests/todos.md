@@ -142,6 +142,9 @@ The following were gaps at the start of the `thuja-language` session and are now
 - Chords: a chord shrunk under its chord position counts as finished and the stream moves on; a list shrunk mid-chord restarts cleanly at the chord the position wraps to
 - A `Line` voice keeps generating notes after a live edit drops the pitch it was about to play
 - A chord keeps playing (remaining notes share a start time) after the rhythm stream shrinks under its position
+- A chord cut short by a live edit still advances time: the next item starts after the chord, not inside it
+- A shrink between the note thread's length check and its read (simulated with a list that pops itself after `len()`) doesn't raise, for plain items, chord notes and `current_item()`
+- Polling `current_item()` after a shrink doesn't shift seeded random/heap draws
 
 ---
 

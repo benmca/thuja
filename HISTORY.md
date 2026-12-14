@@ -23,7 +23,14 @@ Found along the way and left for separate issues (listed under Open Bugs in `tes
 - `Itemstream('c4 e g')` doesn't split the string: the constructor's `if/else` overwrites the split with `[values]`, so `a.pitches('a3 c e g')` plays one 16.35 Hz pitch on every note. `doc/LiveCoding.md` documents the string form as working. The new generator-level test uses a list to stay clear of it.
 - Shrinking to an empty list still raises.
 
-Tests: 7 new (`TestItemstreamShrink` in `test_itemstream.py`, two in `TestGenerateNextNote` in `test_streaming.py`). 215 tests, all passing.
+Changes from the PR #59 review:
+- **A chord cut short put the next item inside it.** A chord's notes share a start time because the generator only advances time once the chord's last note is drawn. A chord shrunk (or abandoned) before its last note never got that step, so the next item sounded at the chord's start time. The fit is now public, `Itemstream.fit_position()`, and returns True when it ends a chord in progress. `generate_next_note()` fits every stream before it fixes the note's start time; if a chord was cut short, it draws the rhythm stream and advances time, as the chord's last note would have.
+- **A shrink between the length check and the read still crashed.** The console thread can edit `values` between any two reads the note thread makes. `get_next_value()` and `current_item()` now go through `_read_current()`, which fits and then reads the item (and the chord note) once. Everything after uses those copies. If a read misses because the list shrank after the fit, it fits again (up to 4 tries, then the `IndexError` goes through, so an all-empty-chords stream can't spin). `_advance_position()` reads the length once. Before, a heap could re-read a shrunk length partway through and spin forever. The tests reproduce the interleaving with a list subclass that pops itself right after its next `len()`.
+- **`current_item()` isn't a pure peek.** When the position has fallen off the end, it re-picks it (a random draw, and a heap history entry). The next draw would have made that same re-pick, and it isn't repeated, so polling doesn't shift a seeded sequence. A test pins that against an unpolled twin, and the docstring says so.
+
+Seeded output was re-checked against master after these changes: chorded pitch streams and whole `Line` generators, 3 modes × 10 seeds, identical.
+
+Tests: 12 new (`TestItemstreamShrink` in `test_itemstream.py`, three in `TestGenerateNextNote` in `test_streaming.py`). 220 tests, all passing.
 
 ---
 

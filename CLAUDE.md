@@ -38,7 +38,7 @@ Csound itself is installed separately (https://csound.com/download.html). Its Py
 cd tests
 sh runUnitTests.sh          # runs: uv run python -m unittest discover
 ```
-The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 215 tests as of 2026-12-14.
+The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 220 tests as of 2026-12-14.
 
 ## Core Architecture
 
@@ -68,7 +68,7 @@ There are two ways to play:
   - `number`: values returned as-is
   - `path`: values wrapped in double quotes, for Csound string pfields such as sample file paths
 - Passing a string splits it on whitespace (`Itemstream('c4 e g')`).
-- `values` may be edited in place during playback. Each draw first fits the position to the current list (wraps or re-draws, prunes heap history, finishes a shrunk chord), so shrinking it is safe; emptying it isn't. `current_item()` peeks at the raw item at the position with the same fit. Read through it, never `values[index]` directly.
+- `values` may be edited in place during playback, from another thread. Each draw fits the position to the current list (`fit_position()`: wraps or re-draws, prunes heap history, ends a shrunk chord), then reads the item once (`_read_current()`) and works from that copy. So shrinking is safe; emptying isn't (#58). `current_item()` peeks with the same fit and read. Read through it, never `values[index]` directly. `generate_next_note()` fits every stream before fixing a note's start time, so a chord cut short still advances time.
 - `mapping_keys`/`mapping_lists` produce dict values for tuple streams. Streams are seeded and reproducible; `set_seed()` reseeds.
 - `range`: optional `(min, max, step)` editing range for live tools (`Itemstream([1], range=(0, 1, .1))`). Metadata only: generation ignores it. Default None. Because the constructor parameter shadows the builtin, `__init__` uses `builtins.range` for its own loops.
 
