@@ -4,6 +4,12 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-14 — Agent skills setup
+
+Configured the mattpocock engineering skills for this repo, matching thuja-gui. `CLAUDE.md` gains an `## Agent skills` section pointing at `docs/agents/`: `issue-tracker.md` (GitHub Issues at benmca/thuja through `gh`, external PRs not treated as requests), `triage-labels.md` (the default five labels), and `domain.md` (single-context: `GLOSSARY.md` and `docs/adr/` at the root, created when first needed). The missing labels `needs-triage`, `needs-info` and `ready-for-human` were created on benmca/thuja. No code changes.
+
+---
+
 ## 2026-12-14 — Optional generator name and Itemstream range (#51)
 
 Two metadata attributes that live tools (thuja-gui, benmca/thuja-gui#1) need:
