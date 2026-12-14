@@ -231,13 +231,14 @@ class NoteGenerator:
             else:
                 pass
         else:
-            if isinstance(self.streams[keys.rhythm].values[self.streams[keys.rhythm].index], list):
+            rhythm_item = self.streams[keys.rhythm].current_item()
+            if isinstance(rhythm_item, list):
                 print("in chording case, rhythm stream must be a flat list - current value is a list (Nested list case)")
                 assert False
             tempo = self.streams[keys.rhythm].tempo
             if isinstance(self.streams[keys.rhythm].tempo, list):
                 tempo = self.streams[keys.rhythm].tempo[self.streams[keys.rhythm].note_count % len(self.streams[keys.rhythm].tempo)]
-            note.rhythm = utils.rhythm_to_duration(self.streams[keys.rhythm].values[self.streams[keys.rhythm].index], tempo)
+            note.rhythm = utils.rhythm_to_duration(rhythm_item, tempo)
 
         for key in self.streams.keys():
             if key is not keys.rhythm and key in note.pfields:

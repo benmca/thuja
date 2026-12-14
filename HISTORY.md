@@ -4,6 +4,29 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-14 — Itemstream survives a shrinking values list (#52)
+
+Editing a stream's `values` during playback (a REPL `s.values.pop()` or a thuja-gui edit, benmca/thuja-gui#1) could crash the note thread. If the position pointed past the new end, `get_next_value()` raised `IndexError`. Heap streams were worse: history entries past the new end meant `len(heapdict)` could never equal `len(values)`, so the heap never refilled and the draw loop spun forever.
+
+`get_next_value()` now starts with `_fit_position_to_values()`:
+- Heap history entries past the new length are dropped.
+- If the position is past the end, it's re-picked the way the mode would: sequence wraps to 0, random draws within the new list, heap draws an unvisited item (refilling if the pass is complete). Any chord in progress is abandoned.
+- If the position is still valid but a chord shrank under `chording_index`, the chord counts as finished (every remaining note was played) and the position advances. Restarting the chord instead would replay its notes at the same start time.
+
+`Itemstream.current_item()` is new: it returns the raw item at the position without drawing it, after the same fit. `generate_next_note()` used to read `streams[keys.rhythm].values[...index]` directly while another stream was chording. The spec review found that this still crashed after a rhythm list shrank, so it now calls `current_item()`.
+
+Decisions:
+- The check runs on every draw instead of hooking writes to `values`. In-place mutation (`pop`, `del`, slice assignment) can't be intercepted without wrapping the list, and the check is a length comparison plus, for heap mode, a scan of a small set.
+- The two copies of the "advance the position by streammode" code in `get_next_value()` (both marked `todo refactor`) became `_advance_position()`. The fit reuses it for both the shrunk-chord case and the fell-off-the-end case: with the position past the end, advancing already wraps a sequence to 0 and draws random/heap within the new list. RNG call order is unchanged, so seeded streams produce the same output as before. The spec review confirmed this on chorded pitch streams: 3 modes × 5 seeds × 60 draws, identical to master.
+
+Found along the way and left for separate issues (listed under Open Bugs in `tests/todos.md`):
+- `Itemstream('c4 e g')` doesn't split the string: the constructor's `if/else` overwrites the split with `[values]`, so `a.pitches('a3 c e g')` plays one 16.35 Hz pitch on every note. `doc/LiveCoding.md` documents the string form as working. The new generator-level test uses a list to stay clear of it.
+- Shrinking to an empty list still raises.
+
+Tests: 7 new (`TestItemstreamShrink` in `test_itemstream.py`, two in `TestGenerateNextNote` in `test_streaming.py`). 215 tests, all passing.
+
+---
+
 ## 2026-12-14 — Agent skills setup
 
 Configured the mattpocock engineering skills for this repo, matching thuja-gui. `CLAUDE.md` gains an `## Agent skills` section pointing at `docs/agents/`: `issue-tracker.md` (GitHub Issues at benmca/thuja through `gh`, external PRs not treated as requests), `triage-labels.md` (the default five labels), and `domain.md` (single-context: `GLOSSARY.md` and `docs/adr/` at the root, created when first needed). The missing labels `needs-triage`, `needs-info` and `ready-for-human` were created on benmca/thuja. No code changes.
