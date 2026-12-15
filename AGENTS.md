@@ -48,7 +48,7 @@ Csound itself is installed separately (https://csound.com/download.html). Its Py
 cd tests
 sh runUnitTests.sh          # runs: uv run python -m unittest discover
 ```
-The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 220 tests as of 2026-12-14.
+The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 227 tests as of 2026-12-14.
 
 ## Core Architecture
 
@@ -98,7 +98,8 @@ There are two ways to play:
   - `remove_generator(g)`: remove a voice and flush the future buffer so it stops at once.
   - `gen(quantize=None, generator=None, reset_streams=False)`: flush the buffer and reset cursors (all of them, or one voice tree), snapped to the next Link beat. With `quantize`, the reset is deferred to a boundary.
   - `update_tempos()`: re-apply the Link BPM × `tempo_ratio` to every rhythm stream.
-  - `tick(score_time)`: one pass of the loop (poll Link, fire a due swap, fill the lookahead buffer, send due notes). `run()` just calls it with `cs.scoreTime()` and sleeps; tests call it directly to step the thread deterministically.
+  - `submit(fn, *args, **kwargs)`: queue a call for the note thread to make at the start of its next `tick`, before the buffer fills, so an edit never lands mid-note. Safe from any thread and FIFO. An exception is printed and skipped, and the thread keeps running. thuja-gui sends all its edits this way, while the REPL calls methods directly.
+  - `tick(score_time)`: one pass of the loop (run submitted edits, poll Link, fire a due swap, fill the lookahead buffer, send due notes). `run()` just calls it with `cs.scoreTime()` and sleeps; tests call it directly to step the thread deterministically.
 - `kickoff()` / `ko()`: start Csound from an `.orc` and a keep-alive score (the default starts `i99` reverb for 3600 s), start `CsoundPerformanceThread`, anchor Link sync, then start and return a daemon `NoteGeneratorThread`.
 
 **thuja/link_follower.py**:

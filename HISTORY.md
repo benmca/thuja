@@ -4,6 +4,21 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-14 — Edit queue on NoteGeneratorThread (#53)
+
+thuja-gui (benmca/thuja-gui#1) edits generators from its own thread while the note thread is generating. An edit that lands partway through `generate_next_note()` can see half-changed state. `NoteGeneratorThread.submit(fn, *args, **kwargs)` queues a call for the note thread to make at the start of its next `tick()`, before Link polling and before the buffer fills, so an edit always falls between two notes. thuja-gui sends all its edits this way. REPL usage is unchanged: direct calls from the console work as before.
+
+Decisions:
+- The queue is a `queue.SimpleQueue`, which is safe from any thread and FIFO. `tick()` drains everything queued at the time it runs. An edit that submits another edit gets it run in the same drain.
+- Edits run first in `tick()`, ahead of `_poll_link()` and `_check_pending_swap()`, so an edit sees the same thread state a direct call made just before the tick would.
+- An edit that raises is caught, printed to stderr with its traceback, and skipped. The edits after it still run. A GUI edit with a bad value shouldn't stop the music.
+- `submit()` returns nothing, and the function's return value is discarded. Nothing asked for a result yet; a future could be added if one is needed.
+- `add_generator` and `remove_generator` need no change. They already run safely on the note thread, and they read the clock through `cs.scoreTime()`. The tests compare a direct call and a submitted one at the same score time and check that the notes sent match, both with and without `quantize`.
+
+Found along the way, not fixed here (listed under Open Bugs in `tests/todos.md`): a voice added mid-run lands behind notes already in the lookahead buffer, because `_fill_buffer()` appends and `tick` only sends from the head. Its first notes go out late, together. This happens on master whether the add is direct or submitted.
+
+---
+
 ## 2026-12-14 — AGENTS.md as the agent instructions; PR review comment convention
 
 **Agent-neutral instructions.** The former `CLAUDE.md` is now `AGENTS.md`, the file Codex and OpenCode read, so models used through OpenCode such as Qwen get it too. `CLAUDE.md` is a one-line `@AGENTS.md` import, so Claude Code reads the same text. This matches thuja-gui, which already used the pattern. Edit `AGENTS.md` only.

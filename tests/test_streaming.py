@@ -8,7 +8,10 @@ Covers:
   - gen() in streaming mode resets cursor immediately or at target beat
 """
 from __future__ import print_function
+import io
+import threading
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import MagicMock
 
 from thuja.itemstream import Itemstream, notetypes, streammodes
@@ -963,6 +966,129 @@ class TestTick(unittest.TestCase):
         # so its absolute send time is the tick's score time.
         self.assertEqual([s for s, _ in sent], [0.6, 0.6, 2.0, 2.0])
         self.assertTrue(all(msg.split('\t')[1] == '0.0' for _, msg in sent))
+
+
+# ---------------------------------------------------------------------------
+# Edit queue: submit() runs functions on the note thread between picks (#53)
+# ---------------------------------------------------------------------------
+
+class TestEditQueue(unittest.TestCase):
+
+    def test_submitted_edit_runs_before_the_next_fill(self):
+        # The pitch change is submitted before the first tick, so every note
+        # the thread generates already has the new frequency.
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 2.0
+        t, cs = _make_streaming_thread(g)
+        t.submit(g.set_stream, keys.frequency, Itemstream([220]))
+        sent = _tick_through(t, cs, until=3.0)
+        self.assertEqual(len(sent), 4)
+        self.assertTrue(all(msg.split('\t')[4] == '220' for _, msg in sent))
+
+
+    def test_edit_submitted_from_another_thread_runs_on_tick(self):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+        other = threading.Thread(
+            target=t.submit, args=(g.set_stream, keys.frequency, Itemstream([220])))
+        other.start()
+        other.join()
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual([msg.split('\t')[4] for _, msg in sent], ['220', '220'])
+
+    def test_edits_run_in_submission_order(self):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+        t.submit(g.set_stream, keys.frequency, Itemstream([220]))
+        t.submit(g.set_stream, keys.frequency, Itemstream([330]))
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual([msg.split('\t')[4] for _, msg in sent], ['330', '330'])
+
+    def test_failing_edit_is_reported_and_later_edits_still_run(self):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+
+        def broken():
+            raise ValueError('bad edit')
+        t.submit(broken)
+        t.submit(g.set_stream, keys.frequency, Itemstream([220]))
+        with redirect_stderr(io.StringIO()) as err:
+            sent = _tick_through(t, cs, until=2.0)
+        self.assertIn('ValueError: bad edit', err.getvalue())
+        self.assertEqual([msg.split('\t')[4] for _, msg in sent], ['220', '220'])
+
+
+    # add_generator / remove_generator: the same notes whether called directly
+    # or submitted. The direct call is made at the score time of the tick that
+    # would run the submitted one, so the two runs see the same clock.
+
+    def _voice(self, instr):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 4.0
+        g.streams[keys.instrument] = Itemstream([instr])
+        return g
+
+    def _link_stub(self):
+        lf = MagicMock()
+        lf.connected = False          # tick() doesn't poll for BPM changes
+        lf.bpm = 120.0
+        lf.quantum = 4
+        lf.current_beat.return_value = 0.0
+        lf.probe_sync.return_value = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        lf.next_boundary.return_value = 4.0
+        lf.csound_time_for_beat.return_value = 2.0
+        return lf
+
+    def _play(self, edit, submitted, with_link=False, edit_at=1.0):
+        """Tick to edit_at, make the edit (directly or by submit), tick on to 5 s.
+
+        edit(t, g1, g2) makes the edit; g1 starts playing, g2 is a spare voice.
+        """
+        g1, g2 = self._voice(1), self._voice(2)
+        cs = MagicMock()
+        cs.scoreTime.return_value = 0.0
+        lf = self._link_stub() if with_link else None
+        t = NoteGeneratorThread(g1, cs, MagicMock(), link_follower=lf, streaming=True)
+        before = [i * 0.05 for i in range(int(round(edit_at / 0.05)))]
+        after = [edit_at + i * 0.05 for i in range(int(round((5.0 - edit_at) / 0.05)) + 1)]
+        sent = _tick_through(t, cs, times=before)
+        cs.scoreTime.return_value = edit_at
+        if submitted:
+            t.submit(edit, t, g1, g2)
+        else:
+            edit(t, g1, g2)
+        sent += _tick_through(t, cs, times=after)
+        return [(round(s, 6), msg) for s, msg in sent]
+
+    def _assert_same_via_queue(self, edit, with_link=False):
+        direct = self._play(edit, submitted=False, with_link=with_link)
+        queued = self._play(edit, submitted=True, with_link=with_link)
+        self.assertEqual(queued, direct)
+        return queued
+
+    def test_add_generator_via_queue_matches_direct(self):
+        sent = self._assert_same_via_queue(lambda t, g1, g2: t.add_generator(g2))
+        i2_starts = [s for s, msg in sent if msg.startswith('i2')]
+        self.assertTrue(i2_starts)
+        self.assertGreaterEqual(min(i2_starts), 1.0)
+
+    def test_add_generator_quantized_via_queue_matches_direct(self):
+        sent = self._assert_same_via_queue(
+            lambda t, g1, g2: t.add_generator(g2, quantize='bar'), with_link=True)
+        i2_starts = [s for s, msg in sent if msg.startswith('i2')]
+        self.assertTrue(i2_starts)
+        self.assertGreaterEqual(min(i2_starts), 2.0)   # the stubbed next bar
+
+    def test_remove_generator_via_queue_matches_direct(self):
+        def remove(t, g1, g2):
+            t.remove_generator(g1)
+        sent = self._assert_same_via_queue(remove)
+        i1_starts = [s for s, msg in sent if msg.startswith('i1')]
+        # Notes due by 1.1 s were already dispatched; nothing after that plays.
+        self.assertEqual(i1_starts, [0.0, 0.5, 1.0])
 
 
 if __name__ == '__main__':

@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-14 (Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-14 (edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -146,6 +146,13 @@ The following were gaps at the start of the `thuja-language` session and are now
 - A shrink between the note thread's length check and its read (simulated with a list that pops itself after `len()`) doesn't raise, for plain items, chord notes and `current_item()`
 - Polling `current_item()` after a shrink doesn't shift seeded random/heap draws
 
+**Edit queue on NoteGeneratorThread (#53, 2026-12-14):**
+- A function passed to `t.submit()` runs on the next `tick` before the buffer fills: every generated note reflects it
+- Submitted functions run in submission order
+- A submit from another thread runs on the next `tick`
+- A submitted function that raises is reported on stderr; the thread keeps ticking and later edits still run
+- `add_generator` (immediate and `quantize='bar'`) and `remove_generator` send the same notes submitted as called directly at the same score time
+
 ---
 
 ## Outstanding Gaps
@@ -196,6 +203,7 @@ The heap bug fix (PR #38) ensures correct behavior, but no test verifies the bou
 ## Open Bugs
 
 - **#57: String values aren't split (found during #52)**: `Itemstream('c4 e g')` holds one item, `['c4 e g']`, instead of three. `__init__` splits the string, but the `if/else` right after it overwrites the result with `[values]`. So `a.pitches('a3 c e g')` and `Line().with_pitches('c4 d e f')` play one pitch (16.35 Hz) on every note, even though `doc/LiveCoding.md` and `CLAUDE.md` say the string form works. The bug dates to the first builder-syntax commit. Fixing it changes how any piece that passes a string sounds, so it needs its own issue. The `_simple_line()` test helper hits it too.
+- **Voice added mid-run plays late, in a burst (found during #53)**: `_fill_buffer()` appends to `_buffer`, and `tick` sends from the head only while the head is due, so the buffer has to stay in time order. A voice added with `t.add_generator(g)` while other voices are already buffered `lookahead_secs` ahead gets its first notes appended behind theirs. In a test with one voice of quarters at 120 bpm, a second voice added at 1.0 s sent its 1.0, 1.5 and 2.0 s notes together at 2.4 s. The same applies to a quantized add whose boundary falls inside the lookahead. Reproduced on master, independent of `submit()`. Not yet filed as an issue. A likely fix is to insert by time (or re-sort) when filling, or to flush future notes on add as `remove_generator` does.
 - **#58: Empty values list**: shrinking a stream to `[]` still raises in `get_next_value()` (the #52 fix needs at least one item). Needs a decision on what an empty stream yields.
 
 - **#27** — Parent/child `time_limit` and `note_limit` semantics: limits are defaults not constraints; child notes are never filtered; `score_dur` can exceed parent's `time_limit`. Documented as intentional behavior; no code change planned unless a `constrain_children` flag is requested.

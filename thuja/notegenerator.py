@@ -10,8 +10,10 @@ from thuja.event import Event
 from collections import OrderedDict, namedtuple, deque
 import copy
 import funcsigs
+import queue
 import threading
 import time
+import traceback
 
 import thuja.utils as utils
 import thuja.csound_utils as cs_utils
@@ -562,6 +564,7 @@ class NoteGeneratorThread(threading.Thread):
         self._last_score_time = 0.0  # batch mode: notes before this were already sent
         self._cursor_heap = []   # (cur_time, cursor_index, generator) min-heap
         self._cursors = []       # flat list of all generators (parent + children)
+        self._edits = queue.SimpleQueue()   # (fn, args, kwargs) submitted via submit()
         return
 
     def run(self):
@@ -580,6 +583,7 @@ class NoteGeneratorThread(threading.Thread):
         this in its loop; tests call it directly to step the thread
         deterministically.
         """
+        self._run_edits()
         self._poll_link()
         self._check_pending_swap()
 
@@ -623,6 +627,30 @@ class NoteGeneratorThread(threading.Thread):
                 #     delta_recv * 60000.0 / bpm), flush=True)
 
         self._last_score_time = score_time
+
+    def submit(self, fn, *args, **kwargs):
+        """Queue fn(*args, **kwargs) to run on the note thread between picks.
+
+        Safe to call from any thread. Queued functions run in submission
+        order at the start of the next tick(), before the buffer is filled,
+        so an edit never lands while a note is being generated. An exception
+        in one is printed and doesn't stop the thread or the later edits.
+        Returns nothing: the function's result is discarded.
+        """
+        self._edits.put((fn, args, kwargs))
+
+    def _run_edits(self):
+        """Run every function queued by submit(), in order."""
+        while True:
+            try:
+                fn, args, kwargs = self._edits.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                fn(*args, **kwargs)
+            except Exception:
+                print("Submitted edit {!r} failed:".format(fn), file=sys.stderr)
+                traceback.print_exc()
 
     def gen(self, quantize=None, generator=None, reset_streams=False):
         """Regenerate notes.
