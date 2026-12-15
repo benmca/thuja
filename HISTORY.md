@@ -16,6 +16,8 @@ Decisions:
 - `add_generator` and `remove_generator` need no change. They already run safely on the note thread, and they read the clock through `cs.scoreTime()`. The tests compare a direct call and a submitted one at the same score time and check that the notes sent match, both with and without `quantize`. A direct call is a weak oracle on its own, because of the late-voice bug below, so the add tests also pin the new voice's `start_time` exactly.
 - Only an exception raised by the submitted function itself is caught. An edit that succeeds but leaves state the generator can't use (an emptied stream, #58) raises later in the same `tick()`, during the buffer fill, and `run()` has no handler there, so the thread still dies. That's outside #53 and filed as #62.
 
+Changes from the PR #63 review: an `add_generator` before the first tick silenced the voices passed to the constructor. `_fill_buffer()` only collects cursors while `_cursors` is empty, and the add had already put the new voice's cursor there, so the constructor's voices never got one. A direct call had the same problem, but `submit()` before the thread starts made it easy to hit. `add_generator` now collects the existing voices' cursors first when there are none yet. The fix is in `add_generator` rather than at the top of `tick()`, so it covers the direct call too.
+
 Found along the way, not fixed here (listed under Open Bugs in `tests/todos.md` as #61): a voice added mid-run lands behind notes already in the lookahead buffer, because `_fill_buffer()` appends and `tick` only sends from the head. Its first notes go out late, together. This happens on master whether the add is direct or submitted.
 
 ---

@@ -153,6 +153,7 @@ The following were gaps at the start of the `thuja-language` session and are now
 - A submit from another thread runs on the next `tick`
 - A submitted function that raises is reported on stderr; the thread keeps ticking and later edits still run
 - `add_generator` (immediate and `quantize='bar'`) and `remove_generator` send the same notes submitted as called directly at the same score time; the added voice's `start_time` is exact
+- An `add_generator` before the first tick, direct or submitted, keeps the constructor's voices playing (PR #63 review)
 
 ---
 

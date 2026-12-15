@@ -1022,6 +1022,23 @@ class TestEditQueue(unittest.TestCase):
         t.tick(0.05)
         self.assertEqual(len(runs), 2)
 
+    def test_add_submitted_before_the_first_tick_keeps_the_constructor_voice(self):
+        # Regression (PR #63 review): the add ran before the thread had
+        # collected cursors, so only the added voice got one and the
+        # constructor's voice never played.
+        g1, g2 = self._voice(1), self._voice(2)
+        t, cs = _make_streaming_thread(g1)
+        t.submit(t.add_generator, g2)
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual(sorted(set(msg.split('\t')[0] for _, msg in sent)), ['i1', 'i2'])
+
+    def test_add_called_before_the_first_tick_keeps_the_constructor_voice(self):
+        g1, g2 = self._voice(1), self._voice(2)
+        t, cs = _make_streaming_thread(g1)
+        t.add_generator(g2)
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual(sorted(set(msg.split('\t')[0] for _, msg in sent)), ['i1', 'i2'])
+
     def test_failing_edit_is_reported_and_later_edits_still_run(self):
         g = _simple_generator(note_limit=0, tempo=120)
         g.time_limit = 1.0

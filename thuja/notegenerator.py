@@ -711,6 +711,11 @@ class NoteGeneratorThread(threading.Thread):
         """
         if generator in self._generators:
             return
+        # Before the first fill the existing voices have no cursors yet, and
+        # _fill_buffer only collects them while the list is empty. Collect
+        # them now, or adding this voice first would leave them out.
+        if not self._cursors:
+            self._init_cursors()
         score_time = self._csound_time()
         if quantize is not None and self.link_follower is not None:
             q = self._resolve_quantum(quantize)
