@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-15 (edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-15 (draw reports at send time, #54; earlier: edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -156,6 +156,15 @@ The following were gaps at the start of the `thuja-language` session and are now
 - An `add_generator` before the first tick, direct or submitted, keeps the constructor's voices playing (PR #63 review)
 - A batch-mode `add_generator` leaves the existing generators' state and their children's `start_time` alone
 - An `add_generator` from one thread while another is in its first fill plays every note once, with a constructor voice and with an empty thread (the `ko()` case)
+
+**Draw reports at send time (#54, 2026-12-15):**
+- Each sent note gives one report with its generator, scheduled start and the item index every Itemstream drew
+- Reported pitch indices look up to the frequency Csound received, in sequence, random and heap modes
+- Chord notes report the item index and chord position, and share one rhythm item
+- A tuple stream reports under its own key; `keys.rhythm` has no entry when the tuple supplies the rhythm
+- Notes discarded by `gen()`, a Link tempo change or `remove_generator` are never reported
+- A child's notes are reported with the child
+- A removed listener gets no more reports (including when it removes itself mid-report); a raising listener is printed and stops neither dispatch nor the other listeners
 
 ---
 
