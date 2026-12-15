@@ -46,11 +46,11 @@ def _simple_generator(note_limit=8, tempo=120):
     return g
 
 
-def _make_streaming_thread(g, current_score_time=0.0):
+def _make_streaming_thread(g, current_score_time=0.0, link_follower=None):
     cs_mock = MagicMock()
     cs_mock.scoreTime.return_value = current_score_time
     cpt_mock = MagicMock()
-    t = NoteGeneratorThread(g, cs_mock, cpt_mock, streaming=True)
+    t = NoteGeneratorThread(g, cs_mock, cpt_mock, link_follower=link_follower, streaming=True)
     return t, cs_mock
 
 
@@ -1006,6 +1006,22 @@ class TestEditQueue(unittest.TestCase):
         sent = _tick_through(t, cs, until=2.0)
         self.assertEqual([msg.split('\t')[4] for _, msg in sent], ['330', '330'])
 
+    def test_edit_submitted_by_an_edit_waits_for_the_next_tick(self):
+        # An edit that re-submits itself must not spin inside one tick.
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+        runs = []
+
+        def again():
+            runs.append(len(runs))
+            t.submit(again)
+        t.submit(again)
+        t.tick(0.0)
+        self.assertEqual(len(runs), 1)
+        t.tick(0.05)
+        self.assertEqual(len(runs), 2)
+
     def test_failing_edit_is_reported_and_later_edits_still_run(self):
         g = _simple_generator(note_limit=0, tempo=120)
         g.time_limit = 1.0
@@ -1046,12 +1062,11 @@ class TestEditQueue(unittest.TestCase):
         """Tick to edit_at, make the edit (directly or by submit), tick on to 5 s.
 
         edit(t, g1, g2) makes the edit; g1 starts playing, g2 is a spare voice.
+        Returns the notes sent and g2.
         """
         g1, g2 = self._voice(1), self._voice(2)
-        cs = MagicMock()
-        cs.scoreTime.return_value = 0.0
         lf = self._link_stub() if with_link else None
-        t = NoteGeneratorThread(g1, cs, MagicMock(), link_follower=lf, streaming=True)
+        t, cs = _make_streaming_thread(g1, link_follower=lf)
         before = [i * 0.05 for i in range(int(round(edit_at / 0.05)))]
         after = [edit_at + i * 0.05 for i in range(int(round((5.0 - edit_at) / 0.05)) + 1)]
         sent = _tick_through(t, cs, times=before)
@@ -1061,31 +1076,33 @@ class TestEditQueue(unittest.TestCase):
         else:
             edit(t, g1, g2)
         sent += _tick_through(t, cs, times=after)
-        return [(round(s, 6), msg) for s, msg in sent]
+        return [(round(s, 6), msg) for s, msg in sent], g2
 
     def _assert_same_via_queue(self, edit, with_link=False):
-        direct = self._play(edit, submitted=False, with_link=with_link)
-        queued = self._play(edit, submitted=True, with_link=with_link)
+        direct, _ = self._play(edit, submitted=False, with_link=with_link)
+        queued, g2 = self._play(edit, submitted=True, with_link=with_link)
         self.assertEqual(queued, direct)
-        return queued
+        return queued, g2
+
+    # The add tests check g2's start time rather than when its first notes
+    # are sent: a voice added mid-run is currently sent late (see Open Bugs
+    # in tests/todos.md), however it's added.
 
     def test_add_generator_via_queue_matches_direct(self):
-        sent = self._assert_same_via_queue(lambda t, g1, g2: t.add_generator(g2))
-        i2_starts = [s for s, msg in sent if msg.startswith('i2')]
-        self.assertTrue(i2_starts)
-        self.assertGreaterEqual(min(i2_starts), 1.0)
+        sent, g2 = self._assert_same_via_queue(lambda t, g1, g2: t.add_generator(g2))
+        self.assertEqual(g2.start_time, 1.0)
+        self.assertTrue(any(msg.startswith('i2') for _, msg in sent))
 
     def test_add_generator_quantized_via_queue_matches_direct(self):
-        sent = self._assert_same_via_queue(
+        sent, g2 = self._assert_same_via_queue(
             lambda t, g1, g2: t.add_generator(g2, quantize='bar'), with_link=True)
-        i2_starts = [s for s, msg in sent if msg.startswith('i2')]
-        self.assertTrue(i2_starts)
-        self.assertGreaterEqual(min(i2_starts), 2.0)   # the stubbed next bar
+        self.assertEqual(g2.start_time, 2.0)   # the stubbed next bar
+        self.assertTrue(any(msg.startswith('i2') for _, msg in sent))
 
     def test_remove_generator_via_queue_matches_direct(self):
         def remove(t, g1, g2):
             t.remove_generator(g1)
-        sent = self._assert_same_via_queue(remove)
+        sent, _ = self._assert_same_via_queue(remove)
         i1_starts = [s for s, msg in sent if msg.startswith('i1')]
         # Notes due by 1.1 s were already dispatched; nothing after that plays.
         self.assertEqual(i1_starts, [0.0, 0.5, 1.0])

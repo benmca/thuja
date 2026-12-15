@@ -578,8 +578,9 @@ class NoteGeneratorThread(threading.Thread):
     def tick(self, score_time):
         """Run one pass of the thread loop at Csound score time `score_time`.
 
-        Polls Link, fires a due quantized swap, fills the lookahead buffer
-        (streaming) and sends every note that is due to Csound. run() calls
+        Runs edits queued by submit(), polls Link, fires a due quantized
+        swap, fills the lookahead buffer (streaming) and sends every note
+        that is due to Csound. run() calls
         this in its loop; tests call it directly to step the thread
         deterministically.
         """
@@ -629,23 +630,24 @@ class NoteGeneratorThread(threading.Thread):
         self._last_score_time = score_time
 
     def submit(self, fn, *args, **kwargs):
-        """Queue fn(*args, **kwargs) to run on the note thread between picks.
+        """Queue fn(*args, **kwargs) to run on the note thread.
 
         Safe to call from any thread. Queued functions run in submission
         order at the start of the next tick(), before the buffer is filled,
-        so an edit never lands while a note is being generated. An exception
-        in one is printed and doesn't stop the thread or the later edits.
-        Returns nothing: the function's result is discarded.
+        so an edit never lands while a note is being generated. This holds
+        in batch mode too, where edits run before notes are sent. An edit
+        submitted while edits are running (by an edit, or from another
+        thread) waits for the following tick. An exception in an edit is
+        printed and doesn't stop the thread or the later edits. Returns
+        nothing: the function's result is discarded. Edits only run while
+        the thread is ticking; until it starts, they wait in the queue.
         """
         self._edits.put((fn, args, kwargs))
 
     def _run_edits(self):
-        """Run every function queued by submit(), in order."""
-        while True:
-            try:
-                fn, args, kwargs = self._edits.get_nowait()
-            except queue.Empty:
-                return
+        """Run the functions queued by submit() when this call began, in order."""
+        for _ in range(self._edits.qsize()):
+            fn, args, kwargs = self._edits.get_nowait()
             try:
                 fn(*args, **kwargs)
             except Exception:
