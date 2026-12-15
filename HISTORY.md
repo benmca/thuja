@@ -14,9 +14,9 @@ Decisions:
 - An edit that raises is caught, printed to stderr with its traceback, and skipped. The edits after it still run. A GUI edit with a bad value shouldn't stop the music.
 - `submit()` returns nothing, and the function's return value is discarded. Nothing asked for a result yet; a future could be added if one is needed.
 - `add_generator` and `remove_generator` need no change. They already run safely on the note thread, and they read the clock through `cs.scoreTime()`. The tests compare a direct call and a submitted one at the same score time and check that the notes sent match, both with and without `quantize`. A direct call is a weak oracle on its own, because of the late-voice bug below, so the add tests also pin the new voice's `start_time` exactly.
-- Only an exception raised by the submitted function itself is caught. An edit that succeeds but leaves state the generator can't use (an emptied stream, #58) raises later in the same `tick()`, during the buffer fill, and `run()` has no handler there, so the thread still dies. That's outside #53 and listed in `tests/todos.md`.
+- Only an exception raised by the submitted function itself is caught. An edit that succeeds but leaves state the generator can't use (an emptied stream, #58) raises later in the same `tick()`, during the buffer fill, and `run()` has no handler there, so the thread still dies. That's outside #53 and filed as #62.
 
-Found along the way, not fixed here (listed under Open Bugs in `tests/todos.md`): a voice added mid-run lands behind notes already in the lookahead buffer, because `_fill_buffer()` appends and `tick` only sends from the head. Its first notes go out late, together. This happens on master whether the add is direct or submitted.
+Found along the way, not fixed here (listed under Open Bugs in `tests/todos.md` as #61): a voice added mid-run lands behind notes already in the lookahead buffer, because `_fill_buffer()` appends and `tick` only sends from the head. Its first notes go out late, together. This happens on master whether the add is direct or submitted.
 
 ---
 
