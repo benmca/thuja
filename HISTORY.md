@@ -14,12 +14,15 @@ Decisions:
 - Every mapping value is a `Draw`, with `chord_position` None outside chords, rather than an int that becomes a tuple for chords. Listeners don't have to check types.
 - All notes of a chord report the same rhythm item: the one that sets their `note.rhythm`. The generator only draws that item on the chord's last note and peeks at it before then.
 - Only Itemstreams in `generator.streams` are reported. Functions and constants draw nothing. Itemstreams that a post_process draws from `context` aren't reported either.
+- If a tuple stream overrides a p-field that an earlier stream already drew, the earlier stream isn't reported: its item didn't make the note.
 - `start_time` is the scheduled start, not the send time, so a note sent late reports a time in the past.
 - Batch mode doesn't report. Its notes are pre-baked strings with no buffer entry to carry the record.
 - A raising listener is printed to stderr and skipped, like a failing `submit()` edit. Both now go through `_call_reporting_errors()`.
 - `generate_next_note()` still returns a string, so batch mode and existing callers are unchanged.
 
-Tests: 10 new (`TestDrawReports` in `test_streaming.py`). Existing tests that unpacked `_buffer` pairs now read the named fields. 243 tests, all passing.
+Found along the way, not fixed here (Open Bugs in `tests/todos.md`): `remove_generator()` silences the remaining voices for up to `lookahead_secs`, because it flushes their buffered notes too and nothing regenerates them.
+
+Tests: 14 new (`TestDrawReports` in `test_streaming.py`). Existing tests that unpacked `_buffer` pairs now read the named fields. 247 tests, all passing.
 
 ---
 

@@ -1253,6 +1253,53 @@ class TestDrawReports(unittest.TestCase):
                          [(0.0, (0, None)), (0.5, (1, None)), (0.75, (0, None))])
         self.assertTrue(all(keys.rhythm not in draws for _, _, draws in reports))
 
+    def test_stream_overridden_by_a_tuple_stream_is_not_reported(self):
+        # The tuple supplies the amplitude after the amp stream drew one, so
+        # only the tuple's item made the note.
+        g = self._voice([220])
+        g.streams['amp|pan'] = Itemstream(
+            mapping_keys=[keys.amplitude, keys.pan], mapping_lists=[[.1, .2], [10, 80]])
+        t, cs = _make_streaming_thread(g)
+        reports = self._listen(t)
+        sent = _tick_through(t, cs, until=0.5)
+        self.assertEqual([msg.split('\t')[3] for _, msg in sent], ['0.1', '0.2'])
+        self.assertEqual([draws['amp|pan'] for _, _, draws in reports], [(0, None), (1, None)])
+        self.assertTrue(all(keys.amplitude not in draws for _, _, draws in reports))
+
+    def test_chord_cut_short_by_live_edit_reports_the_notes_that_played(self):
+        g = self._voice([[220, 330, 440], 550], rhythms=['q', 'e', 's'])
+
+        def drop_the_last_chord_note(note):   # a post_process, so the edit lands mid-chord
+            if note.pfields[keys.frequency] == 330:
+                g.streams[keys.frequency].values[0].pop()
+        g.post_processes = [drop_the_last_chord_note]
+        t, cs = _make_streaming_thread(g)
+        reports = self._listen(t)
+        _tick_through(t, cs, until=0.5)
+        self.assertEqual(
+            [(start, draws[keys.frequency], draws[keys.rhythm]) for _, start, draws in reports],
+            [(0.0, (0, 0), (0, None)), (0.0, (0, 1), (0, None)), (0.5, (1, None), (1, None))])
+
+    def test_listener_added_twice_gets_each_report_once(self):
+        t, cs = _make_streaming_thread(self._voice([220]))
+        starts = []
+
+        def listener(generator, start, draws):
+            starts.append(start)
+        t.add_draw_listener(listener)
+        t.add_draw_listener(listener)
+        _tick_through(t, cs, until=0.5)
+        self.assertEqual(starts, [0.0, 0.5])
+
+    def test_batch_mode_sends_notes_without_reports(self):
+        g = _simple_generator(note_limit=2)
+        g.generate_notes()
+        t = NoteGeneratorThread(g, MagicMock(), MagicMock(), streaming=False)
+        reports = self._listen(t)
+        sent = _tick_through(t, t.cs, times=[0.0, 1.0])
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(reports, [])
+
     def test_removed_listener_gets_no_more_reports(self):
         t, cs = _make_streaming_thread(self._voice([220]))
         once, always = [], []

@@ -222,6 +222,9 @@ class NoteGenerator:
                 draws[key] = stream.last_draw
                 if isinstance(value, dict):
                     for item in value.keys():
+                        if item != key:
+                            # this value replaces the one that pfield's own stream drew
+                            draws.pop(item, None)
                         if item == keys.rhythm:
                             rhythm = utils.rhythm_to_duration(value[item], self.streams[key].tempo)
                         elif item == "freq":
@@ -830,12 +833,9 @@ class NoteGeneratorThread(threading.Thread):
                 self.g = self._generators[0]
             # Rebuild cursor list without resetting remaining generators.
             self._rebuild_cursors_no_reset()
-            # Flush buffered notes from the removed generator. We can't
-            # identify them by instrument alone (multiple generators could
-            # share an instrument number), so flush all future notes and
-            # let remaining generators refill on the next tick.
-            score_time = self._csound_time()
-            self._buffer = deque(n for n in self._buffer if n.start <= score_time)
+            # Flush the removed generator's future notes, and with them the
+            # remaining generators' (see Open Bugs in tests/todos.md).
+            self._flush_stale_buffer()
 
     def _rebuild_cursors(self):
         """Rebuild the flat cursor list and heap, resetting all cursors.
