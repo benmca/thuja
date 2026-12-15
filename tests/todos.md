@@ -178,7 +178,7 @@ These are behaviors of the streaming `NoteGeneratorThread` that live-coding snip
 
 **F. `submit()` in batch mode is untested.** Edits run before the batch send loop, but no test covers it. A submitted batch `gen()` would also run `generate_notes()` on the note thread and hold up dispatch until it finishes.
 
-**G. Direct `gen()` and `remove_generator()` calls can interleave with the buffer fill.** `_cursor_lock` covers `add_generator()` and `_fill_buffer()` only. `gen()`, `remove_generator()` and the tempo/beat-snap paths also replace `_cursors`, `_cursor_heap` or `_buffer` without it, so a console call landing mid-fill could lose or double a voice. Found by reading the code, not reproduced. Going through `submit()` avoids it.
+**G. Direct `gen()` and `remove_generator()` calls can interleave with the buffer fill (#65).** `_cursor_lock` covers `add_generator()` and `_fill_buffer()` only. `gen()`, `remove_generator()` and the tempo/beat-snap paths also replace `_cursors`, `_cursor_heap` or `_buffer` without it, so a console call landing mid-fill could lose or double a voice. Found by reading the code, not reproduced. Going through `submit()` avoids it.
 
 ### Lower Priority (0–4 files in wild)
 
