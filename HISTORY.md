@@ -4,6 +4,28 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-14 — Edit queue on NoteGeneratorThread (#53)
+
+thuja-gui (benmca/thuja-gui#1) edits generators from its own thread while the note thread is generating. An edit that lands partway through `generate_next_note()` can see half-changed state. `NoteGeneratorThread.submit(fn, *args, **kwargs)` queues a call for the note thread to make at the start of its next `tick()`, before Link polling and before the buffer fills, so an edit always falls between two notes. thuja-gui is meant to send all its edits this way. This holds in batch mode too, where edits run before notes are sent. REPL usage is unchanged: direct calls from the console work as before.
+
+Decisions:
+- The queue is a `queue.SimpleQueue`, which is safe from any thread and FIFO. Each `tick()` runs only the edits queued when its drain began. An edit submitted during the drain, by another edit or from another thread, waits for the next tick. The first version drained until the queue was empty, so an edit that re-submitted itself would spin inside `tick()` forever (found in review).
+- Edits run first in `tick()`, ahead of `_poll_link()` and `_check_pending_swap()`, so an edit sees the same thread state a direct call made just before the tick would.
+- An edit that raises is caught, printed to stderr with its traceback, and skipped. The edits after it still run. A GUI edit with a bad value shouldn't stop the music.
+- `submit()` returns nothing, and the function's return value is discarded. Nothing asked for a result yet; a future could be added if one is needed.
+- `add_generator` and `remove_generator` need no change. They already run safely on the note thread, and they read the clock through `cs.scoreTime()`. The tests compare a direct call and a submitted one at the same score time and check that the notes sent match, both with and without `quantize`. A direct call is a weak oracle on its own, because of the late-voice bug below, so the add tests also pin the new voice's `start_time` exactly.
+- Only an exception raised by the submitted function itself is caught. An edit that succeeds but leaves state the generator can't use (an emptied stream, #58) raises later in the same `tick()`, during the buffer fill, and `run()` has no handler there, so the thread still dies. That's outside #53 and filed as #62.
+
+Changes from the PR #63 review: an `add_generator` before the first tick silenced the voices passed to the constructor. `_fill_buffer()` only collects cursors while `_cursors` is empty, and the add had already put the new voice's cursor there, so the constructor's voices never got one. A direct call had the same problem, but `submit()` before the thread starts made it easy to hit. `add_generator` now collects the existing voices' cursors first when there are none yet. The fix is in `add_generator` rather than at the top of `tick()`, so it covers the direct call too.
+
+Changes from the second PR #63 review (2026-12-15):
+- **The fix above broke batch mode.** Batch playback never fills `_cursors`, so the first `add_generator` on a batch thread set up cursors for the existing tree. That reset the generators already on the thread (`note_count`, `score_dur`, `cur_time`) and offset their children's `start_time` a second time. The setup is now streaming-only.
+- **An add could race the note thread's first fill.** Both threads could see `_cursors` empty and both build it, so a voice got two cursors and played every note twice. `_cursor_lock` (an `RLock`) now covers the whole of `add_generator()` and `_fill_buffer()`. Building the cursors in `start()` was the alternative, but `ko()` is usually called with no generator, which leaves the list empty and the race open for the first add. An add waits for at most one fill, and a fill for at most one add. `gen()` and `remove_generator()` don't take the lock yet (#65).
+
+Found along the way, not fixed here (listed under Open Bugs in `tests/todos.md` as #61): a voice added mid-run lands behind notes already in the lookahead buffer, because `_fill_buffer()` appends and `tick` only sends from the head. Its first notes go out late, together. This happens on master whether the add is direct or submitted.
+
+---
+
 ## 2026-12-14 — AGENTS.md as the agent instructions; PR review comment convention
 
 **Agent-neutral instructions.** The former `CLAUDE.md` is now `AGENTS.md`, the file Codex and OpenCode read, so models used through OpenCode such as Qwen get it too. `CLAUDE.md` is a one-line `@AGENTS.md` import, so Claude Code reads the same text. This matches thuja-gui, which already used the pattern. Edit `AGENTS.md` only.

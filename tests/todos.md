@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-14 (Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-15 (edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -146,6 +146,17 @@ The following were gaps at the start of the `thuja-language` session and are now
 - A shrink between the note thread's length check and its read (simulated with a list that pops itself after `len()`) doesn't raise, for plain items, chord notes and `current_item()`
 - Polling `current_item()` after a shrink doesn't shift seeded random/heap draws
 
+**Edit queue on NoteGeneratorThread (#53, 2026-12-14):**
+- A function passed to `t.submit()` runs on the next `tick` before the buffer fills: every generated note reflects it
+- Submitted functions run in submission order
+- An edit submitted by an edit waits for the next `tick` (no spinning inside one tick)
+- A submit from another thread runs on the next `tick`
+- A submitted function that raises is reported on stderr; the thread keeps ticking and later edits still run
+- `add_generator` (immediate and `quantize='bar'`) and `remove_generator` send the same notes submitted as called directly at the same score time; the added voice's `start_time` is exact
+- An `add_generator` before the first tick, direct or submitted, keeps the constructor's voices playing (PR #63 review)
+- A batch-mode `add_generator` leaves the existing generators' state and their children's `start_time` alone
+- An `add_generator` from one thread while another is in its first fill plays every note once, with a constructor voice and with an empty thread (the `ko()` case)
+
 ---
 
 ## Outstanding Gaps
@@ -164,6 +175,10 @@ These are behaviors of the streaming `NoteGeneratorThread` that live-coding snip
 
 **E. Remaining streaming tests still reach into private buffer methods.** `TestStreamingTempoChange`, `TestStreamingGen`, `TestStreamingChildReset` and `TestMultiGenerator` call `_fill_buffer()` and read `_buffer`. They could step the thread with `tick` (#50) and assert on what reaches `cpt.inputMessage`. The `TestBufferHelpers` flush and fast-forward tests also use them, but they test those helpers directly, so they may be worth keeping as they are.
 
+
+**F. `submit()` in batch mode is untested.** Edits run before the batch send loop, but no test covers it. A submitted batch `gen()` would also run `generate_notes()` on the note thread and hold up dispatch until it finishes.
+
+**G. Direct `gen()` and `remove_generator()` calls can interleave with the buffer fill (#65).** `_cursor_lock` covers `add_generator()` and `_fill_buffer()` only. `gen()`, `remove_generator()` and the tempo/beat-snap paths also replace `_cursors`, `_cursor_heap` or `_buffer` without it, so a console call landing mid-fill could lose or double a voice. Found by reading the code, not reproduced. Going through `submit()` avoids it.
 
 ### Lower Priority (0–4 files in wild)
 
@@ -196,6 +211,8 @@ The heap bug fix (PR #38) ensures correct behavior, but no test verifies the bou
 ## Open Bugs
 
 - **#57: String values aren't split (found during #52)**: `Itemstream('c4 e g')` holds one item, `['c4 e g']`, instead of three. `__init__` splits the string, but the `if/else` right after it overwrites the result with `[values]`. So `a.pitches('a3 c e g')` and `Line().with_pitches('c4 d e f')` play one pitch (16.35 Hz) on every note, even though `doc/LiveCoding.md` and `CLAUDE.md` say the string form works. The bug dates to the first builder-syntax commit. Fixing it changes how any piece that passes a string sounds, so it needs its own issue. The `_simple_line()` test helper hits it too.
+- **#61: Voice added mid-run plays late, in a burst (found during #53)**: `_fill_buffer()` appends to `_buffer`, and `tick` sends from the head only while the head is due, so the buffer has to stay in time order. A voice added with `t.add_generator(g)` while other voices are already buffered `lookahead_secs` ahead gets its first notes appended behind theirs. In a test with one voice of quarters at 120 bpm, a second voice added at 1.0 s sent its 1.0, 1.5 and 2.0 s notes together at 2.4 s. The same applies to a quantized add whose boundary falls inside the lookahead. Reproduced on master, independent of `submit()`. A likely fix is to insert by time (or re-sort) when filling, or to flush future notes on add as `remove_generator` does.
+- **#62: An edit that leaves bad state still stops the note thread (found during #53)**: `submit()` catches exceptions raised by the submitted function only. If the edit succeeds but leaves state that fails later (for example a stream emptied, #58), the error comes from `_fill_buffer()` in the same `tick()`, and `run()` has no handler, so the thread dies. Needs a decision on whether `run()` should catch, report and keep ticking.
 - **#58: Empty values list**: shrinking a stream to `[]` still raises in `get_next_value()` (the #52 fix needs at least one item). Needs a decision on what an empty stream yields.
 
 - **#27** — Parent/child `time_limit` and `note_limit` semantics: limits are defaults not constraints; child notes are never filtered; `score_dur` can exceed parent's `time_limit`. Documented as intentional behavior; no code change planned unless a `constrain_children` flag is requested.

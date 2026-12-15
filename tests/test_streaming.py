@@ -8,7 +8,10 @@ Covers:
   - gen() in streaming mode resets cursor immediately or at target beat
 """
 from __future__ import print_function
+import io
+import threading
 import unittest
+from contextlib import redirect_stderr
 from unittest.mock import MagicMock
 
 from thuja.itemstream import Itemstream, notetypes, streammodes
@@ -43,11 +46,11 @@ def _simple_generator(note_limit=8, tempo=120):
     return g
 
 
-def _make_streaming_thread(g, current_score_time=0.0):
+def _make_streaming_thread(g, current_score_time=0.0, link_follower=None):
     cs_mock = MagicMock()
     cs_mock.scoreTime.return_value = current_score_time
     cpt_mock = MagicMock()
-    t = NoteGeneratorThread(g, cs_mock, cpt_mock, streaming=True)
+    t = NoteGeneratorThread(g, cs_mock, cpt_mock, link_follower=link_follower, streaming=True)
     return t, cs_mock
 
 
@@ -963,6 +966,227 @@ class TestTick(unittest.TestCase):
         # so its absolute send time is the tick's score time.
         self.assertEqual([s for s, _ in sent], [0.6, 0.6, 2.0, 2.0])
         self.assertTrue(all(msg.split('\t')[1] == '0.0' for _, msg in sent))
+
+
+# ---------------------------------------------------------------------------
+# Edit queue: submit() runs functions on the note thread between picks (#53)
+# ---------------------------------------------------------------------------
+
+class TestEditQueue(unittest.TestCase):
+
+    def test_submitted_edit_runs_before_the_next_fill(self):
+        # The pitch change is submitted before the first tick, so every note
+        # the thread generates already has the new frequency.
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 2.0
+        t, cs = _make_streaming_thread(g)
+        t.submit(g.set_stream, keys.frequency, Itemstream([220]))
+        sent = _tick_through(t, cs, until=3.0)
+        self.assertEqual(len(sent), 4)
+        self.assertTrue(all(msg.split('\t')[4] == '220' for _, msg in sent))
+
+
+    def test_edit_submitted_from_another_thread_runs_on_tick(self):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+        other = threading.Thread(
+            target=t.submit, args=(g.set_stream, keys.frequency, Itemstream([220])))
+        other.start()
+        other.join()
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual([msg.split('\t')[4] for _, msg in sent], ['220', '220'])
+
+    def test_edits_run_in_submission_order(self):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+        t.submit(g.set_stream, keys.frequency, Itemstream([220]))
+        t.submit(g.set_stream, keys.frequency, Itemstream([330]))
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual([msg.split('\t')[4] for _, msg in sent], ['330', '330'])
+
+    def test_edit_submitted_by_an_edit_waits_for_the_next_tick(self):
+        # An edit that re-submits itself must not spin inside one tick.
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+        runs = []
+
+        def again():
+            runs.append(len(runs))
+            t.submit(again)
+        t.submit(again)
+        t.tick(0.0)
+        self.assertEqual(len(runs), 1)
+        t.tick(0.05)
+        self.assertEqual(len(runs), 2)
+
+    def test_add_submitted_before_the_first_tick_keeps_the_constructor_voice(self):
+        # Regression (PR #63 review): the add ran before the thread had
+        # collected cursors, so only the added voice got one and the
+        # constructor's voice never played.
+        g1, g2 = self._voice(1), self._voice(2)
+        t, cs = _make_streaming_thread(g1)
+        t.submit(t.add_generator, g2)
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual(sorted(set(msg.split('\t')[0] for _, msg in sent)), ['i1', 'i2'])
+
+    def test_add_called_before_the_first_tick_keeps_the_constructor_voice(self):
+        g1, g2 = self._voice(1), self._voice(2)
+        t, cs = _make_streaming_thread(g1)
+        t.add_generator(g2)
+        sent = _tick_through(t, cs, until=2.0)
+        self.assertEqual(sorted(set(msg.split('\t')[0] for _, msg in sent)), ['i1', 'i2'])
+
+    def test_failing_edit_is_reported_and_later_edits_still_run(self):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 1.0
+        t, cs = _make_streaming_thread(g)
+
+        def broken():
+            raise ValueError('bad edit')
+        t.submit(broken)
+        t.submit(g.set_stream, keys.frequency, Itemstream([220]))
+        with redirect_stderr(io.StringIO()) as err:
+            sent = _tick_through(t, cs, until=2.0)
+        self.assertIn('ValueError: bad edit', err.getvalue())
+        self.assertEqual([msg.split('\t')[4] for _, msg in sent], ['220', '220'])
+
+
+    # add_generator / remove_generator: the same notes whether called directly
+    # or submitted. The direct call is made at the score time of the tick that
+    # would run the submitted one, so the two runs see the same clock.
+
+    def _voice(self, instr):
+        g = _simple_generator(note_limit=0, tempo=120)
+        g.time_limit = 4.0
+        g.streams[keys.instrument] = Itemstream([instr])
+        return g
+
+    def _link_stub(self):
+        lf = MagicMock()
+        lf.connected = False          # tick() doesn't poll for BPM changes
+        lf.bpm = 120.0
+        lf.quantum = 4
+        lf.current_beat.return_value = 0.0
+        lf.probe_sync.return_value = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        lf.next_boundary.return_value = 4.0
+        lf.csound_time_for_beat.return_value = 2.0
+        return lf
+
+    def _play(self, edit, submitted, with_link=False, edit_at=1.0):
+        """Tick to edit_at, make the edit (directly or by submit), tick on to 5 s.
+
+        edit(t, g1, g2) makes the edit; g1 starts playing, g2 is a spare voice.
+        Returns the notes sent and g2.
+        """
+        g1, g2 = self._voice(1), self._voice(2)
+        lf = self._link_stub() if with_link else None
+        t, cs = _make_streaming_thread(g1, link_follower=lf)
+        before = [i * 0.05 for i in range(int(round(edit_at / 0.05)))]
+        after = [edit_at + i * 0.05 for i in range(int(round((5.0 - edit_at) / 0.05)) + 1)]
+        sent = _tick_through(t, cs, times=before)
+        cs.scoreTime.return_value = edit_at
+        if submitted:
+            t.submit(edit, t, g1, g2)
+        else:
+            edit(t, g1, g2)
+        sent += _tick_through(t, cs, times=after)
+        return [(round(s, 6), msg) for s, msg in sent], g2
+
+    def _assert_same_via_queue(self, edit, with_link=False):
+        direct, _ = self._play(edit, submitted=False, with_link=with_link)
+        queued, g2 = self._play(edit, submitted=True, with_link=with_link)
+        self.assertEqual(queued, direct)
+        return queued, g2
+
+    # The add tests check g2's start time rather than when its first notes
+    # are sent: a voice added mid-run is currently sent late (see Open Bugs
+    # in tests/todos.md), however it's added.
+
+    def test_add_generator_via_queue_matches_direct(self):
+        sent, g2 = self._assert_same_via_queue(lambda t, g1, g2: t.add_generator(g2))
+        self.assertEqual(g2.start_time, 1.0)
+        self.assertTrue(any(msg.startswith('i2') for _, msg in sent))
+
+    def test_add_generator_quantized_via_queue_matches_direct(self):
+        sent, g2 = self._assert_same_via_queue(
+            lambda t, g1, g2: t.add_generator(g2, quantize='bar'), with_link=True)
+        self.assertEqual(g2.start_time, 2.0)   # the stubbed next bar
+        self.assertTrue(any(msg.startswith('i2') for _, msg in sent))
+
+    def test_remove_generator_via_queue_matches_direct(self):
+        def remove(t, g1, g2):
+            t.remove_generator(g1)
+        sent, _ = self._assert_same_via_queue(remove)
+        i1_starts = [s for s, msg in sent if msg.startswith('i1')]
+        # Notes due by 1.1 s were already dispatched; nothing after that plays.
+        self.assertEqual(i1_starts, [0.0, 0.5, 1.0])
+
+
+# ---------------------------------------------------------------------------
+# add_generator and cursor setup (PR #63 review)
+# ---------------------------------------------------------------------------
+
+class TestAddGeneratorCursorSetup(unittest.TestCase):
+
+    def test_batch_add_leaves_existing_generators_alone(self):
+        # Batch playback doesn't use cursors, so an add must not set them up
+        # for the existing tree: that offsets children's start_time a second
+        # time and resets the parent's generated state.
+        parent = _simple_generator(note_limit=4)
+        parent.start_time = 2.0
+        child = _simple_generator(note_limit=4)
+        child.start_time = 1.0
+        parent.add_generator(child)
+        parent.generate_notes()
+        t = NoteGeneratorThread(parent, MagicMock(), MagicMock(), streaming=False)
+        t.cs.scoreTime.return_value = 0.0
+
+        def state():
+            return (child.start_time, parent.note_count, parent.score_dur, parent.cur_time)
+        before = state()
+        self.assertEqual(before[:2], (3.0, 4))
+        t.add_generator(_simple_generator(note_limit=4))
+        self.assertEqual(state(), before)
+
+    def _add_while_note_thread_ticks(self, existing):
+        """Add a voice while another thread ticks partway through the add.
+
+        The tick starts when add_generator first collects cursors, and gets
+        time to finish there unless add_generator keeps it out. Returns the
+        (instrument, start) of every note sent or buffered.
+        """
+        added = _simple_generator(note_limit=2)
+        added.streams[keys.instrument] = Itemstream([2])
+        t, _ = _make_streaming_thread(existing)
+        note_thread = threading.Thread(target=t.tick, args=(0.0,))
+        collect = t._collect_cursors
+
+        def collect_during_tick(generator, parent):
+            if note_thread.ident is None:
+                note_thread.start()
+                note_thread.join(timeout=0.2)
+            collect(generator, parent)
+        t._collect_cursors = collect_during_tick
+        t.add_generator(added)
+        note_thread.join(timeout=5)
+        self.assertFalse(note_thread.is_alive())
+        t.tick(0.0)   # pick up the added voice if the racing tick missed it
+
+        sent = [c.args[0].split('\t') for c in t.cpt.inputMessage.call_args_list]
+        buffered = [note.split() for _, note in t._buffer]
+        return sorted((n[0], float(n[1])) for n in sent + buffered)
+
+    def test_add_during_first_fill_plays_every_note_once(self):
+        notes = self._add_while_note_thread_ticks(_simple_generator(note_limit=2))
+        self.assertEqual(notes, [('i1', 0.0), ('i1', 0.5), ('i2', 0.0), ('i2', 0.5)])
+
+    def test_add_to_empty_thread_during_fill_plays_every_note_once(self):
+        # The usual live setup: ko() with no generator, then add_generator.
+        notes = self._add_while_note_thread_ticks(None)
+        self.assertEqual(notes, [('i2', 0.0), ('i2', 0.5)])
 
 
 if __name__ == '__main__':
