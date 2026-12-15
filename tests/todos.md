@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-14 (edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-15 (edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -154,6 +154,8 @@ The following were gaps at the start of the `thuja-language` session and are now
 - A submitted function that raises is reported on stderr; the thread keeps ticking and later edits still run
 - `add_generator` (immediate and `quantize='bar'`) and `remove_generator` send the same notes submitted as called directly at the same score time; the added voice's `start_time` is exact
 - An `add_generator` before the first tick, direct or submitted, keeps the constructor's voices playing (PR #63 review)
+- A batch-mode `add_generator` leaves the existing generators' state and their children's `start_time` alone
+- An `add_generator` from one thread while another is in its first fill plays every note once, with a constructor voice and with an empty thread (the `ko()` case)
 
 ---
 
@@ -175,6 +177,8 @@ These are behaviors of the streaming `NoteGeneratorThread` that live-coding snip
 
 
 **F. `submit()` in batch mode is untested.** Edits run before the batch send loop, but no test covers it. A submitted batch `gen()` would also run `generate_notes()` on the note thread and hold up dispatch until it finishes.
+
+**G. Direct `gen()` and `remove_generator()` calls can interleave with the buffer fill.** `_cursor_lock` covers `add_generator()` and `_fill_buffer()` only. `gen()`, `remove_generator()` and the tempo/beat-snap paths also replace `_cursors`, `_cursor_heap` or `_buffer` without it, so a console call landing mid-fill could lose or double a voice. Found by reading the code, not reproduced. Going through `submit()` avoids it.
 
 ### Lower Priority (0–4 files in wild)
 

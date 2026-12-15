@@ -18,6 +18,10 @@ Decisions:
 
 Changes from the PR #63 review: an `add_generator` before the first tick silenced the voices passed to the constructor. `_fill_buffer()` only collects cursors while `_cursors` is empty, and the add had already put the new voice's cursor there, so the constructor's voices never got one. A direct call had the same problem, but `submit()` before the thread starts made it easy to hit. `add_generator` now collects the existing voices' cursors first when there are none yet. The fix is in `add_generator` rather than at the top of `tick()`, so it covers the direct call too.
 
+Changes from the second PR #63 review (2026-12-15):
+- **The fix above broke batch mode.** Batch playback never fills `_cursors`, so the first `add_generator` on a batch thread set up cursors for the existing tree. That reset the generators already on the thread (`note_count`, `score_dur`, `cur_time`) and offset their children's `start_time` a second time. The setup is now streaming-only.
+- **An add could race the note thread's first fill.** Both threads could see `_cursors` empty and both build it, so a voice got two cursors and played every note twice. `_cursor_lock` (an `RLock`) now covers the whole of `add_generator()` and `_fill_buffer()`. Building the cursors in `start()` was the alternative, but `ko()` is usually called with no generator, which leaves the list empty and the race open for the first add. An add waits for at most one fill, and a fill for at most one add. `gen()` and `remove_generator()` don't take the lock yet (gap G in `tests/todos.md`).
+
 Found along the way, not fixed here (listed under Open Bugs in `tests/todos.md` as #61): a voice added mid-run lands behind notes already in the lookahead buffer, because `_fill_buffer()` appends and `tick` only sends from the head. Its first notes go out late, together. This happens on master whether the add is direct or submitted.
 
 ---

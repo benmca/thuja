@@ -48,7 +48,7 @@ Csound itself is installed separately (https://csound.com/download.html). Its Py
 cd tests
 sh runUnitTests.sh          # runs: uv run python -m unittest discover
 ```
-The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 230 tests as of 2026-12-14.
+The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 233 tests as of 2026-12-15.
 
 ## Core Architecture
 

@@ -1125,5 +1125,69 @@ class TestEditQueue(unittest.TestCase):
         self.assertEqual(i1_starts, [0.0, 0.5, 1.0])
 
 
+# ---------------------------------------------------------------------------
+# add_generator and cursor setup (PR #63 review)
+# ---------------------------------------------------------------------------
+
+class TestAddGeneratorCursorSetup(unittest.TestCase):
+
+    def test_batch_add_leaves_existing_generators_alone(self):
+        # Batch playback doesn't use cursors, so an add must not set them up
+        # for the existing tree: that offsets children's start_time a second
+        # time and resets the parent's generated state.
+        parent = _simple_generator(note_limit=4)
+        parent.start_time = 2.0
+        child = _simple_generator(note_limit=4)
+        child.start_time = 1.0
+        parent.add_generator(child)
+        parent.generate_notes()
+        t = NoteGeneratorThread(parent, MagicMock(), MagicMock(), streaming=False)
+        t.cs.scoreTime.return_value = 0.0
+
+        def state():
+            return (child.start_time, parent.note_count, parent.score_dur, parent.cur_time)
+        before = state()
+        self.assertEqual(before[:2], (3.0, 4))
+        t.add_generator(_simple_generator(note_limit=4))
+        self.assertEqual(state(), before)
+
+    def _add_while_note_thread_ticks(self, existing):
+        """Add a voice while another thread ticks partway through the add.
+
+        The tick starts when add_generator first collects cursors, and gets
+        time to finish there unless add_generator keeps it out. Returns the
+        (instrument, start) of every note sent or buffered.
+        """
+        added = _simple_generator(note_limit=2)
+        added.streams[keys.instrument] = Itemstream([2])
+        t, _ = _make_streaming_thread(existing)
+        note_thread = threading.Thread(target=t.tick, args=(0.0,))
+        collect = t._collect_cursors
+
+        def collect_during_tick(generator, parent):
+            if note_thread.ident is None:
+                note_thread.start()
+                note_thread.join(timeout=0.2)
+            collect(generator, parent)
+        t._collect_cursors = collect_during_tick
+        t.add_generator(added)
+        note_thread.join(timeout=5)
+        self.assertFalse(note_thread.is_alive())
+        t.tick(0.0)   # pick up the added voice if the racing tick missed it
+
+        sent = [c.args[0].split('\t') for c in t.cpt.inputMessage.call_args_list]
+        buffered = [note.split() for _, note in t._buffer]
+        return sorted((n[0], float(n[1])) for n in sent + buffered)
+
+    def test_add_during_first_fill_plays_every_note_once(self):
+        notes = self._add_while_note_thread_ticks(_simple_generator(note_limit=2))
+        self.assertEqual(notes, [('i1', 0.0), ('i1', 0.5), ('i2', 0.0), ('i2', 0.5)])
+
+    def test_add_to_empty_thread_during_fill_plays_every_note_once(self):
+        # The usual live setup: ko() with no generator, then add_generator.
+        notes = self._add_while_note_thread_ticks(None)
+        self.assertEqual(notes, [('i2', 0.0), ('i2', 0.5)])
+
+
 if __name__ == '__main__':
     unittest.main()
