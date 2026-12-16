@@ -1432,5 +1432,97 @@ class TestDrawReports(unittest.TestCase):
         self.assertEqual(len(reports), 6)
 
 
+# ---------------------------------------------------------------------------
+# Muted generators: generated and reported, but not sent (#55)
+# ---------------------------------------------------------------------------
+
+class TestMuted(unittest.TestCase):
+
+    PITCHES = [220, 330, 440, 550, 660]
+
+    def _voice(self, instr=1):
+        """Quarter notes at 120 bpm, so one every 0.5 s, cycling through PITCHES."""
+        g = _simple_generator(note_limit=0)
+        g.streams[keys.instrument] = Itemstream([instr])
+        g.streams[keys.frequency] = Itemstream(list(self.PITCHES))
+        return g
+
+    def _play(self, t, cs, start, end):
+        """Tick every 0.25 s from start up to, not including, end. Returns (start, instr, freq) per note sent."""
+        times = [start + i * 0.25 for i in range(int((end - start) / 0.25))]
+        sent = []
+        for at, msg in _tick_through(t, cs, times=times):
+            fields = msg.split('\t')
+            sent.append((round(at, 6), fields[0], int(fields[4])))
+        return sent
+
+    def test_muted_voice_is_reported_but_not_sent(self):
+        g = self._voice()
+        g.muted = True
+        t, cs = _make_streaming_thread(g)
+        reports = []
+        t.add_draw_listener(lambda voice, start, draws: reports.append((voice, start, draws[keys.frequency].element)))
+        self.assertEqual(self._play(t, cs, 0.0, 1.5), [])
+        self.assertEqual(reports, [(g, 0.0, 220), (g, 0.5, 330), (g, 1.0, 440)])
+
+    def test_mute_and_unmute_take_effect_on_the_next_note_with_the_pattern_in_place(self):
+        g = self._voice()
+        t, cs = _make_streaming_thread(g)
+        self.assertEqual(self._play(t, cs, 0.0, 1.0), [(0.0, 'i1', 220), (0.5, 'i1', 330)])
+        g.muted = True    # the notes up to 2.5 are already in the lookahead buffer
+        self.assertEqual(self._play(t, cs, 1.0, 2.0), [])
+        g.muted = False
+        self.assertEqual(self._play(t, cs, 2.0, 3.0), [(2.0, 'i1', 660), (2.5, 'i1', 220)])
+
+    def test_muting_a_voice_mutes_its_descendants_only(self):
+        parent, child, grandchild, other = [self._voice(instr) for instr in (1, 2, 3, 4)]
+        child.add_generator(grandchild)
+        parent.add_generator(child)
+        t, cs = _make_streaming_thread([parent, other])
+        parent.muted = True
+        self.assertEqual([instr for _, instr, _ in self._play(t, cs, 0.0, 0.5)], ['i4'])
+        parent.muted, child.muted = False, True
+        self.assertEqual([instr for _, instr, _ in self._play(t, cs, 0.5, 1.0)], ['i1', 'i4'])
+        child.muted = False
+        self.assertEqual([instr for _, instr, _ in self._play(t, cs, 1.0, 1.5)], ['i1', 'i2', 'i3', 'i4'])
+
+    def test_child_of_a_muted_voice_is_still_reported(self):
+        parent, child = self._voice(1), self._voice(2)
+        parent.add_generator(child)
+        parent.muted = True
+        t, cs = _make_streaming_thread(parent)
+        reports = []
+        t.add_draw_listener(lambda voice, start, draws: reports.append((voice, start)))
+        self.assertEqual(self._play(t, cs, 0.0, 1.0), [])
+        self.assertEqual(reports, [(parent, 0.0), (child, 0.0), (parent, 0.5), (child, 0.5)])
+
+    def test_removing_a_muted_voice_late_does_not_sound_its_children(self):
+        parent, child = self._voice(1), self._voice(2)
+        parent.add_generator(child)
+        parent.muted = True
+        t, cs = _make_streaming_thread(parent)
+        self._play(t, cs, 0.0, 0.25)
+        t.submit(t.remove_generator, parent)
+        # The thread stalls until 1.0, so the child's notes at 0.5 and 1.0 are due when it's removed.
+        self.assertEqual(self._play(t, cs, 1.0, 1.5), [])
+
+    def test_unmuting_a_parent_leaves_a_muted_child_muted(self):
+        parent, child = self._voice(1), self._voice(2)
+        parent.add_generator(child)
+        parent.muted = child.muted = True
+        t, cs = _make_streaming_thread(parent)
+        self.assertEqual(self._play(t, cs, 0.0, 0.5), [])
+        parent.muted = False
+        self.assertEqual(self._play(t, cs, 0.5, 1.0), [(0.5, 'i1', 330)])
+
+    def test_batch_mode_ignores_muted(self):
+        g = self._voice()
+        g.note_limit = 2
+        g.muted = True
+        g.generate_notes()
+        t = NoteGeneratorThread(g, MagicMock(), MagicMock(), streaming=False)
+        self.assertEqual(len(_tick_through(t, t.cs, times=[0.0, 1.0])), 2)
+
+
 if __name__ == '__main__':
     unittest.main()

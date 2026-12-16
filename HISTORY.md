@@ -4,6 +4,25 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-15 — Muted flag on generators (#55)
+
+Dropping a voice out of the mix used to mean overwriting `amps`, which loses the amplitude stream, or removing the voice, which loses its place. Generators now have a `muted` attribute, False by default. While it's True, a streaming `NoteGeneratorThread` keeps generating the generator's notes and reporting their draws, but doesn't send them to Csound, so thuja-gui's playhead (benmca/thuja-gui#1) keeps moving on a muted voice.
+
+Decisions:
+- The flag is read in `tick()` when a note is due, not when the note is generated. Muting and unmuting therefore apply to the next note instead of waiting out the lookahead, and nothing has to be flushed.
+- Muting a parent silences its whole tree, but doesn't write to the children's flags. A child muted on its own stays muted when its parent is unmuted.
+- `_is_muted()` walks the trees from the thread's roots for each note sent. A parent reference on each generator would be faster to check, but `deepcopy()` would follow it and copy the parent too.
+- A voice started with `t.add_generator(child)` is independent and needs its own `muted`. An earlier version of this change advised also attaching it to the playing parent, so that it followed the parent's mute. That was withdrawn in review: `remove_generator()` collects cursors from every root's whole tree, so a voice that is both a root and a child can keep playing after it's removed, or be collected twice when another voice is removed.
+- `remove_generator()` now discards all the removed tree's buffered notes, overdue ones included (found in review). Before, if the note thread had fallen more than 100 ms behind, removing a muted parent let its child's overdue notes sound, because the child could no longer be found under a muted parent. A direct console call can still interleave with dispatch (#65); `submit()` avoids that.
+- Batch output ignores the flag (decided on the issue). Batch notes are pre-baked strings that don't record their generator.
+- It's an attribute only, like `tempo_ratio`, with no constructor argument or `Line` setter.
+
+Tests: 10 new (`TestMuted` in `test_streaming.py`, `TestGeneratorMuted` in `test_generator.py`). 260 tests, all passing.
+
+Also fixed a flaky Link test. `test_identity_at_zero_offset` failed once because `establish_sync()` adds the beats elapsed on the real clock since the last status, and at 120 bpm 2.5 µs is enough to miss a 5-decimal check. `test_link_follower.py` now runs on a frozen `time.monotonic`, which covers every test there with the same pattern. No library change.
+
+---
+
 ## 2026-12-15 — Draw reports at send time (#54)
 
 thuja-gui's playhead (benmca/thuja-gui#1) has to light the item that's sounding now. Stream positions can't tell it that: they run up to `lookahead_secs` ahead of the music, and some of the notes they produced get discarded. `NoteGeneratorThread.add_draw_listener(fn)` now calls `fn(generator, start_time, draws)` right after each note goes to Csound, and `remove_draw_listener(fn)` stops it. `draws` maps each Itemstream's stream key to a `Draw(item_index, chord_position, element)`.
