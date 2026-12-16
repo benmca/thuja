@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-15 (muted flag on generators, #55; earlier: draw reports at send time, #54; edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-15 (plain stream values become Itemstreams, #64; earlier: muted flag on generators, #55; draw reports at send time, #54; edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -177,6 +177,12 @@ The following were gaps at the start of the `thuja-language` session and are now
 - A muted voice's children are still reported
 - Removing a muted voice while the thread is running late doesn't let its children's overdue notes sound
 - Batch mode ignores the flag
+
+**Plain stream values become Itemstreams (#64, 2026-12-15):**
+- A number, `0`, `None`, string, empty string or list is wrapped by every way of setting a stream: constructor, `with_streams`, `update_stream`, `set_stream`, `g.streams[k] = v`, `g.streams = {...}`, `streams.update` and `streams.setdefault`
+- Itemstreams and callables are stored unchanged
+- `deepcopy()` and `deepcopy_tree()` copies (children included) keep wrapping
+- A generator built from plain values gives the same notes as before the change
 
 ---
 

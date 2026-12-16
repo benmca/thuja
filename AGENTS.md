@@ -48,7 +48,7 @@ Csound itself is installed separately (https://csound.com/download.html). Its Py
 cd tests
 sh runUnitTests.sh          # runs: uv run python -m unittest discover
 ```
-The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 260 tests as of 2026-12-15.
+The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 264 tests as of 2026-12-15.
 
 ## Core Architecture
 
@@ -85,7 +85,7 @@ There are two ways to play:
 **thuja/notegenerator.py**:
 - `NoteGenerator`: the base class. Its key attributes:
   - `pfields`: ordered list of the p-fields each note contains. `set_stream(k, v)` appends new keys in insertion order.
-  - `streams`: OrderedDict mapping pfield name → Itemstream, constant, or callable (`lambda note: ...`, evaluated after post_processes)
+  - `streams`: ordered mapping (`Streams`, an OrderedDict) of pfield name → Itemstream or callable (`lambda note: ...`, evaluated after post_processes). Any other value becomes an Itemstream however it's set (`g.streams[k] = 80`, the constructor, `with_streams`, `g.streams = {...}`), and a string is split on spaces. A mapping you pass in is copied.
   - `post_processes`: callables `(note)` or `(note, context)` run after the pfields are filled. `context` is a dict that persists across notes.
   - `start_time`, `note_limit`, `time_limit` (**0 = no limit**: with both at 0 the generator runs indefinitely), `generator_dur` (relative duration for children)
   - `name`: optional display name for live tools, set as `NoteGenerator(name=...)`, `Line(name='a')`, or an attribute. Default None.

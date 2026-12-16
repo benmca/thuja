@@ -4,6 +4,24 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-15 — Plain stream values become Itemstreams (#64)
+
+`set_stream()` wrapped a plain value such as `80` in an Itemstream, but the constructor, `with_streams()`, `update_stream()` and `g.streams[k] = 80` stored it as it was. Anything that reads `streams` had to handle a third kind of stream, and thuja-gui leaves those off its voice cards. Now every stream is an Itemstream or a callable, however it's set.
+
+How it works: `NoteGenerator.streams` is a property holding a `Streams`, an OrderedDict whose `__setitem__` does the conversion `set_stream()` used to do. The plain-value branch in `generate_next_note()` is gone.
+
+Decisions and side effects:
+- Pieces with plain numbers generate the same notes: a one-item sequence returns its item every time.
+- A plain string with spaces is now split into items, as `set_stream()` always did. Before, `g.streams[k] = 'a b'` sent the whole string on every note.
+- An empty string stays a single empty item. `set_stream(k, '')` used to make a stream whose only item was an empty list.
+- A mapping passed to a generator is copied, so later changes to the original don't reach it. `test_with_streams_ordered_dict` checked that it was the same object and now checks that it's equal. Nothing in csound-pieces passes a mapping it keeps.
+- Draw reports (#54) now include these streams, because they're Itemstreams.
+- `None` is wrapped too, as `set_stream()` did. A rhythm of `None` set another way used to mean "no rhythm" and now raises when a note is generated; leave the key out instead. No piece does this.
+
+Tests: 4 new (`TestPlainValueStreams` in `test_generator.py`). 264 tests, all passing.
+
+---
+
 ## 2026-12-15 — Muted flag on generators (#55)
 
 Dropping a voice out of the mix used to mean overwriting `amps`, which loses the amplitude stream, or removing the voice, which loses its place. Generators now have a `muted` attribute, False by default. While it's True, a streaming `NoteGeneratorThread` keeps generating the generator's notes and reporting their draws, but doesn't send them to Csound, so thuja-gui's playhead (benmca/thuja-gui#1) keeps moving on a muted voice.
