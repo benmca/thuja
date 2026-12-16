@@ -1515,16 +1515,6 @@ class TestMuted(unittest.TestCase):
         parent.muted = False
         self.assertEqual(self._play(t, cs, 0.5, 1.0), [(0.5, 'i1', 330)])
 
-    def test_muting_a_voice_mutes_a_child_attached_while_it_plays(self):
-        parent, child = self._voice(1), self._voice(2)
-        t, cs = _make_streaming_thread(parent)
-        self._play(t, cs, 0.0, 0.5)
-        parent.add_generator(child)
-        t.add_generator(child)    # a playing parent's new child has to be started on the thread too
-        self.assertIn('i2', [instr for _, instr, _ in self._play(t, cs, 0.5, 4.0)])
-        parent.muted = True
-        self.assertEqual(self._play(t, cs, 4.0, 5.0), [])
-
     def test_batch_mode_ignores_muted(self):
         g = self._voice()
         g.note_limit = 2

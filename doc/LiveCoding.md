@@ -160,7 +160,7 @@ Replacing `a.post_processes` or changing `a.context` while the voice plays takes
 - **Don't add the same generator twice.** `t.add_generator` ignores duplicates. To layer a copy, use `deepcopy()`. It doesn't copy children; `deepcopy_tree()` does.
 - **A copy of a muted voice is muted.** `deepcopy()` and `deepcopy_tree()` carry `muted`, so set `a2.muted = False` if you want to hear the copy.
 - **Unmuting a parent doesn't unmute a child that's muted itself.** Each generator keeps its own flag.
-- **Muting a parent only reaches generators attached to it.** A voice started with `t.add_generator(child)` alone is independent. To have it follow a playing parent's mute, also call `parent.add_generator(child)`.
+- **Muting a parent only reaches children attached before it started.** A voice started with `t.add_generator(child)` is independent, so mute it itself with `child.muted = True`. Don't attach it to the playing parent as well: `t.remove_generator()` doesn't handle a voice added both ways.
 - **The `.orc` decides which pfields matter.** `Line` gives you `instr start dur amp freq pan dist pct`. Each `set_stream('name', ...)` appends a pfield in insertion order, and the `.orc`'s p-numbers must match that order.
 - **Rests** (`'r'` in a pitch stream) set frequency and amplitude to 0.
 
