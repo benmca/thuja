@@ -18,6 +18,14 @@ from thuja.streamkeys import keys
 from collections import OrderedDict
 
 
+def setUpModule():
+    # establish_sync() adds the beats elapsed since the last status. On the real clock, a few
+    # microseconds between two lines of a test are enough to fail the beat checks.
+    clock = patch('time.monotonic', return_value=1000.0)
+    clock.start()
+    unittest.addModuleCleanup(clock.stop)
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

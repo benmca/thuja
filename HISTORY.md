@@ -19,6 +19,8 @@ Decisions:
 
 Tests: 10 new (`TestMuted` in `test_streaming.py`, `TestGeneratorMuted` in `test_generator.py`). 260 tests, all passing.
 
+Also fixed a flaky Link test. `test_identity_at_zero_offset` failed once because `establish_sync()` adds the beats elapsed on the real clock since the last status, and at 120 bpm 2.5 µs is enough to miss a 5-decimal check. `test_link_follower.py` now runs on a frozen `time.monotonic`, which covers every test there with the same pattern. No library change.
+
 ---
 
 ## 2026-12-15 — Draw reports at send time (#54)

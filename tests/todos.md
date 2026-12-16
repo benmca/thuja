@@ -182,6 +182,8 @@ The following were gaps at the start of the `thuja-language` session and are now
 
 ## Outstanding Gaps
 
+**`LinkFollower.establish_sync()` elapsed-time correction is untested.** No test checks that beats elapsed since the last status are added. `test_link_follower.py` runs on a frozen clock, so a test can set `_last_beat_wall_time` a known time in the past and check the exact beat.
+
 ### Live-coding sharp edges (found in the 2026-12-11 doc audit)
 
 These are behaviors of the streaming `NoteGeneratorThread` that live-coding snippets in `csound-pieces/thuja-ep/olallan` can hit. They're documented in `doc/LiveCoding.md`. Each one needs a test that pins the current behavior, or a fix plus a test.
