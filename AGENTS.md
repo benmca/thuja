@@ -16,6 +16,18 @@ Default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-huma
 
 Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+### PR descriptions
+
+Write PR descriptions in plain words. If a skill's template has a "Merge Danger" section with "Door" and "Blast Radius", as `mattpocock-skills:pr` does, use this in its place:
+
+```markdown
+## Risk
+
+**Easy to undo?** <Yes or no, and what undoing it takes.>
+
+**What could break:** <What you'd notice if this change is wrong.>
+```
+
 ### PR review comments
 
 Post review findings on a PR as **one** review comment (`gh pr review <n> --comment --body-file <file>`), never as inline line comments. The body is a Markdown checklist, one item per finding, each naming the file and line in its text:
