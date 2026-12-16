@@ -108,6 +108,7 @@ All of these assume streaming mode (`streaming=True`), which every Link-era piec
 |---|---|---|
 | Start a voice | `t.add_generator(a, quantize='bar')` (`'beat'`, `'bar'` = `lf.quantum` beats, or an integer N beats) | next boundary |
 | Stop a voice | `t.remove_generator(a)` | immediately (buffered notes are flushed) |
+| Mute a voice and its children, keeping its place in the pattern | `a.muted = True`, then `a.muted = False` to bring it back | next note |
 | Change a stream | `a.pitches(...)`, `a.rhythms(...)` (then `t.update_tempos()` under Link), `a.amps(.5)`, `a.pan(80)`, `a.durs(...)`, `a.pct(...)`, `a.set_stream('atck', .001)` | within `lookahead_secs` (2 s by default) |
 | Edit a stream's list in place | `a.streams[keys.frequency].values.pop()`, `...values[2] = 'g4'`, `...values[:] = [...]`. Shrinking is safe: a position past the new end wraps (sequence) or is re-drawn (random, heap), and a shrunk chord moves on (the next note starts after the chord). Don't empty the list (#58). | within `lookahead_secs` |
 | Make the change land now | `t.gen()`, or `t.gen(generator=a)` for one voice | next beat |
@@ -157,6 +158,8 @@ Replacing `a.post_processes` or changing `a.context` while the voice plays takes
 - **`a.g()` / `a.generate_notes()` don't affect a streaming thread.** They pre-bake a batch notes list that the streaming thread never reads. They're left over from batch mode (see below), and harmless.
 - **Add new voices with `t.add_generator(child)`, not `parent.add_generator(child)`.** The streaming thread builds its cursor list when it starts and on `add_generator`/`remove_generator`. A child attached to a parent that's already playing isn't picked up by `t.gen()`. Children attached before the parent goes to `t.add_generator(...)` work fine.
 - **Don't add the same generator twice.** `t.add_generator` ignores duplicates. To layer a copy, use `deepcopy()`. It doesn't copy children; `deepcopy_tree()` does.
+- **A copy of a muted voice is muted.** `deepcopy()` and `deepcopy_tree()` carry `muted`, so set `a2.muted = False` if you want to hear the copy.
+- **Unmuting a parent doesn't unmute a child that's muted itself.** Each generator keeps its own flag.
 - **The `.orc` decides which pfields matter.** `Line` gives you `instr start dur amp freq pan dist pct`. Each `set_stream('name', ...)` appends a pfield in insertion order, and the `.orc`'s p-numbers must match that order.
 - **Rests** (`'r'` in a pitch stream) set frequency and amplitude to 0.
 
@@ -169,6 +172,7 @@ Older pieces (`jams4.py`, everything in `live_coding/`) call `ko(g, "x.orc")` wi
 - Changes to streams aren't heard until `t.gen()`, which regenerates the whole tree and swaps the notes list.
 - `g.note_limit` or `g.time_limit` must be set, or the batch never ends.
 - Link tempo changes don't re-time notes that are already baked.
+- `muted` is ignored: it only applies in streaming mode.
 
 Streaming mode is the better choice for new work.
 

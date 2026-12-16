@@ -4,6 +4,21 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-15 — Muted flag on generators (#55)
+
+Dropping a voice out of the mix used to mean overwriting `amps`, which loses the amplitude stream, or removing the voice, which loses its place. Generators now have a `muted` attribute, False by default. While it's True, a streaming `NoteGeneratorThread` keeps generating the generator's notes and reporting their draws, but doesn't send them to Csound, so thuja-gui's playhead (benmca/thuja-gui#1) keeps moving on a muted voice.
+
+Decisions:
+- The flag is read in `tick()` when a note is due, not when the note is generated. Muting and unmuting therefore apply to the next note instead of waiting out the lookahead, and nothing has to be flushed.
+- Muting a parent silences its whole tree, but doesn't write to the children's flags. A child muted on its own stays muted when its parent is unmuted.
+- `_is_muted()` walks the trees from the thread's roots for each note sent. A parent reference on each generator would be faster to check, but `deepcopy()` would follow it and copy the parent too. The walk also covers a child attached live with `parent.add_generator(child)` and started with `t.add_generator(child)`.
+- Batch output ignores the flag (decided on the issue). Batch notes are pre-baked strings that don't record their generator.
+- It's an attribute only, like `tempo_ratio`, with no constructor argument or `Line` setter.
+
+Tests: 9 new (`TestMuted` in `test_streaming.py`, `TestGeneratorMuted` in `test_generator.py`). 259 tests, all passing.
+
+---
+
 ## 2026-12-15 — Draw reports at send time (#54)
 
 thuja-gui's playhead (benmca/thuja-gui#1) has to light the item that's sounding now. Stream positions can't tell it that: they run up to `lookahead_secs` ahead of the music, and some of the notes they produced get discarded. `NoteGeneratorThread.add_draw_listener(fn)` now calls `fn(generator, start_time, draws)` right after each note goes to Csound, and `remove_draw_listener(fn)` stops it. `draws` maps each Itemstream's stream key to a `Draw(item_index, chord_position, element)`.

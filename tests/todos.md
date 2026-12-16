@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-15 (draw reports at send time, #54; earlier: edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-15 (muted flag on generators, #55; earlier: draw reports at send time, #54; edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -168,6 +168,13 @@ The following were gaps at the start of the `thuja-language` session and are now
 - Notes discarded by `gen()`, a Link tempo change or `remove_generator` are never reported
 - A child's notes are reported with the child
 - A removed listener gets no more reports (including when it removes itself mid-report); a raising listener is printed and stops neither dispatch nor the other listeners
+
+**Muted generators (#55, 2026-12-15):**
+- `muted`: False by default; carried by `deepcopy()` and by `deepcopy_tree()` (parent and children), and independent of the original afterwards
+- A muted voice's notes aren't sent, but their draws are reported at the same times with the same items
+- Muting and unmuting apply to the next note due, including notes already in the lookahead buffer, and the pattern resumes where it would have been
+- Muting a voice silences its children (including one attached while it plays) and grandchildren but not other voices; muting a child leaves its parent playing; unmuting a parent leaves a child that's muted itself silent
+- Batch mode ignores the flag
 
 ---
 

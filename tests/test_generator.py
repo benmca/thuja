@@ -1115,6 +1115,30 @@ class TestGeneratorName(unittest.TestCase):
         self.assertEqual(copied.generators[0].name, 'child')
 
 
+class TestGeneratorMuted(unittest.TestCase):
+    """The muted flag (#55). What it silences is tested in test_streaming.py."""
+
+    def test_generators_start_unmuted(self):
+        self.assertIs(NoteGenerator().muted, False)
+        self.assertIs(Line().muted, False)
+
+    def test_deepcopy_carries_muted_without_linking_the_copies(self):
+        g = Line().with_rhythm('q')
+        g.muted = True
+        copied = g.deepcopy()
+        self.assertTrue(copied.muted)
+        copied.muted = False
+        self.assertTrue(g.muted)
+
+    def test_deepcopy_tree_carries_muted_of_parent_and_children(self):
+        parent, muted_child, open_child = [Line().with_rhythm('q') for _ in range(3)]
+        parent.add_generator(muted_child)
+        parent.add_generator(open_child)
+        parent.muted = muted_child.muted = True
+        copied = parent.deepcopy_tree()
+        self.assertEqual([copied.muted] + [c.muted for c in copied.generators], [True, True, False])
+
+
 class TestStreamRangeOnGenerators(unittest.TestCase):
     """Itemstream.range (#51) is metadata: copied with generators, ignored by generation."""
 

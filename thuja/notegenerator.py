@@ -86,6 +86,9 @@ class NoteGenerator:
 
         self.generators = []
         self.tempo_ratio = 1.0
+        # True: a streaming thread keeps generating this voice and its children, and reports
+        #   their draws, but doesn't send their notes to Csound. Batch output ignores it.
+        self.muted = False
         # which item each Itemstream stream drew for the last generated note: {stream key: Draw}
         self.last_draws = {}
 
@@ -602,8 +605,8 @@ class NoteGeneratorThread(threading.Thread):
 
         Runs edits queued by submit(), polls Link, fires a due quantized
         swap, fills the lookahead buffer (streaming) and sends every note
-        that is due to Csound. run() calls
-        this in its loop; tests call it directly to step the thread
+        that is due to Csound, except a muted generator's (streaming). run()
+        calls this in its loop; tests call it directly to step the thread
         deterministically.
         """
         self._run_edits()
@@ -614,9 +617,11 @@ class NoteGeneratorThread(threading.Thread):
             self._fill_buffer(score_time + self._lookahead_secs)
             while self._buffer and self._buffer[0].start <= score_time + self._dispatch_ahead:
                 note = self._buffer.popleft()
-                n = note.note_str.split()
-                n[1] = '{:.6f}'.format(max(0.0, note.start - score_time))
-                self.cpt.inputMessage('\t'.join(n))
+                # Checked now and not when the note was generated, so (un)muting skips the lookahead.
+                if not self._is_muted(note.generator):
+                    n = note.note_str.split()
+                    n[1] = '{:.6f}'.format(max(0.0, note.start - score_time))
+                    self.cpt.inputMessage('\t'.join(n))
                 self._report_draws(note)
                 beat_at_sched = self.link_follower.current_beat(note.start) if self.link_follower else None
                 # if beat_at_sched is not None:
@@ -687,7 +692,8 @@ class NoteGeneratorThread(threading.Thread):
 
         The call comes right after the note is sent, normally _dispatch_ahead
         (100 ms) before it plays. Notes discarded from the lookahead buffer
-        are never reported.
+        are never reported. A muted generator's notes aren't sent, but they
+        are reported at the time they would have been.
 
           generator  — the generator that made the note (the child itself,
                        for a child's note)
@@ -728,7 +734,7 @@ class NoteGeneratorThread(threading.Thread):
             pass
 
     def _report_draws(self, note):
-        """Tell every draw listener about a note that was just sent to Csound."""
+        """Tell every draw listener about a note that was just sent to Csound, or muted."""
         # A copy: a listener may be added or removed while this loops.
         for listener in list(self._draw_listeners):
             self._call_reporting_errors("Draw listener", listener, note.generator, note.start, note.draws)
@@ -927,6 +933,24 @@ class NoteGeneratorThread(threading.Thread):
         result.add(generator)
         for child in generator.generators:
             self._collect_tree_members(child, result)
+
+    def _is_muted(self, generator):
+        """True if the generator, or any generator above it in a voice tree, is muted."""
+        if generator.muted:
+            return True
+        silenced = set()
+        # A copy: the console may add or remove a voice while this loops.
+        for root in list(self._generators):
+            self._collect_muted(root, silenced)
+        return generator in silenced
+
+    def _collect_muted(self, generator, result):
+        """Collect every muted generator in a tree, with all its descendants, into a set."""
+        if generator.muted:
+            self._collect_tree_members(generator, result)
+        else:
+            for child in generator.generators:
+                self._collect_muted(child, result)
 
     def _fill_buffer(self, target_time):
         """Generate notes into the lookahead buffer up to target_time.
