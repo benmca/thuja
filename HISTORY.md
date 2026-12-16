@@ -4,6 +4,12 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-16 — Plain wording in PR descriptions
+
+`AGENTS.md` now asks for a "Risk" section in PR descriptions ("Easy to undo?" and "What could break") in place of the `mattpocock-skills:pr` template's "Door: two-way" and "Blast Radius", which were hard to understand. The rule is here and not in the skill because a plugin update would overwrite it. thuja-gui has the same rule. No code changed.
+
+---
+
 ## 2026-12-15 — Plain stream values become Itemstreams (#64)
 
 `set_stream()` wrapped a plain value such as `80` in an Itemstream, but the constructor, `with_streams()`, `update_stream()` and `g.streams[k] = 80` stored it as it was. Anything that reads `streams` had to handle a third kind of stream, and thuja-gui leaves those off its voice cards. Now every stream is an Itemstream or a callable, however it's set.
