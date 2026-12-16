@@ -6,12 +6,13 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ## 2026-12-15 — Draw reports at send time (#54)
 
-thuja-gui's playhead (benmca/thuja-gui#1) has to light the item that's sounding now. Stream positions can't tell it that: they run up to `lookahead_secs` ahead of the music, and some of the notes they produced get discarded. `NoteGeneratorThread.add_draw_listener(fn)` now calls `fn(generator, start_time, draws)` right after each note goes to Csound, and `remove_draw_listener(fn)` stops it. `draws` maps each Itemstream's stream key to a `Draw(item_index, chord_position)`.
+thuja-gui's playhead (benmca/thuja-gui#1) has to light the item that's sounding now. Stream positions can't tell it that: they run up to `lookahead_secs` ahead of the music, and some of the notes they produced get discarded. `NoteGeneratorThread.add_draw_listener(fn)` now calls `fn(generator, start_time, draws)` right after each note goes to Csound, and `remove_draw_listener(fn)` stops it. `draws` maps each Itemstream's stream key to a `Draw(item_index, chord_position, element)`.
 
 How it works: `Itemstream.get_next_value()` leaves a `Draw` in `last_draw`, taken from the same read that produced the value. `generate_next_note()` collects them into a new dict per note, `last_draws`. `_fill_buffer()` stores that dict and the generator with the note, so `_buffer` now holds `_BufferedNote(start, note_str, generator, draws)` instead of `(start, note_str)` pairs. Discarding a note discards its report with it.
 
 Decisions:
 - Every mapping value is a `Draw`, with `chord_position` None outside chords, rather than an int that becomes a tuple for chords. Listeners don't have to check types.
+- A `Draw` carries `element`, the raw item it drew (found in review). Notes are drawn up to `lookahead_secs` before they're reported, so after a live edit an index can point at another item or past the end: cutting an 8-item list to 2 gave indices 3, 4 and 5. Listeners compare `element` with what `values` holds there now. For a chord it's the one note and not the list, because an in-place edit would change the list in the report too. Equal items can't be told apart, so a playhead could light a neighbour with the same value.
 - All notes of a chord report the same rhythm item: the one that sets their `note.rhythm`. The generator only draws that item on the chord's last note and peeks at it before then.
 - Only Itemstreams in `generator.streams` are reported. Functions and constants draw nothing. Itemstreams that a post_process draws from `context` aren't reported either.
 - If a tuple stream overrides a p-field that an earlier stream already drew, the earlier stream isn't reported: its item didn't make the note.
@@ -22,7 +23,7 @@ Decisions:
 
 Found along the way, not fixed here (Open Bugs in `tests/todos.md`): `remove_generator()` silences the remaining voices for up to `lookahead_secs`, because it flushes their buffered notes too and nothing regenerates them.
 
-Tests: 14 new (`TestDrawReports` in `test_streaming.py`). Existing tests that unpacked `_buffer` pairs now read the named fields. 247 tests, all passing.
+Tests: 17 new (`TestDrawReports` in `test_streaming.py`). Existing tests that unpacked `_buffer` pairs now read the named fields. 250 tests, all passing.
 
 ---
 

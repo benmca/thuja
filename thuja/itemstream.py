@@ -40,8 +40,10 @@ streammodes = Streammodes()
 notetypes = Notetypes()
 
 # Where a drawn value came from: item_index is its position in the stream's values, and
-#   chord_position its position within that item if the item is a chord, else None.
-Draw = namedtuple('Draw', ['item_index', 'chord_position'])
+#   chord_position its position within that item if the item is a chord, else None. element is
+#   what was there when it was drawn, as written in values (the one note, for a chord): values
+#   can be edited after the draw, so compare the two before trusting the position.
+Draw = namedtuple('Draw', ['item_index', 'chord_position', 'element'])
 
 
 class Itemstream:
@@ -237,8 +239,9 @@ class Itemstream:
                 item = self.values[index]
                 if isinstance(item, list):
                     position = self.chording_index if self.is_chording else 0
-                    return item, item[position], Draw(index, position)
-                return item, item, Draw(index, None)
+                    element = item[position]
+                    return item, element, Draw(index, position, element)
+                return item, item, Draw(index, None, item)
             except IndexError:
                 if attempt == attempts - 1:
                     raise

@@ -1234,12 +1234,53 @@ class TestDrawReports(unittest.TestCase):
         _tick_through(t, cs, until=0.75)
         self.assertEqual(
             [(start, draws[keys.frequency], draws[keys.rhythm]) for _, start, draws in reports], [
-                (0.0, (0, None), (0, None)),
-                (0.5, (1, 0), (1, None)),   # every chord note lasts the same rhythm item
-                (0.5, (1, 1), (1, None)),
-                (0.5, (1, 2), (1, None)),
-                (0.75, (2, None), (2, None)),
+                (0.0, (0, None, 220), (0, None, 'q')),
+                (0.5, (1, 0, 330), (1, None, 'e')),   # every chord note lasts the same rhythm item
+                (0.5, (1, 1, 440), (1, None, 'e')),
+                (0.5, (1, 2, 550), (1, None, 'e')),
+                (0.75, (2, None, 660), (2, None, 's')),
             ])
+
+    def _stale(self, stream, draw):
+        """The check add_draw_listener() documents: does the drawn place still hold what was drawn?"""
+        try:
+            now = stream.values[draw.item_index]
+            if draw.chord_position is not None:
+                now = now[draw.chord_position]
+        except IndexError:
+            return True
+        return now != draw.element
+
+    def _staleness_after(self, values, edit):
+        """Play values, make the edit at 1.0 s, and return (start, stale?) as each note is reported."""
+        g = self._voice(values)
+        t, cs = _make_streaming_thread(g)
+        stream = g.streams[keys.frequency]
+        seen = []
+        t.add_draw_listener(lambda _, start, draws: seen.append((start, self._stale(stream, draws[keys.frequency]))))
+        _tick_through(t, cs, times=[0.0, 0.5])
+        t.submit(edit, stream.values)
+        _tick_through(t, cs, times=[1.0 + i * 0.05 for i in range(51)])
+        return seen
+
+    def test_listener_can_tell_that_a_shrunk_list_made_an_index_stale(self):
+        def keep_two(values):
+            del values[2:]
+        # Notes up to 2.0 were drawn before the edit. Those after it draw from the short list.
+        self.assertEqual(
+            self._staleness_after([110, 220, 330, 440, 550, 660, 770, 880], keep_two),
+            [(0.0, False), (0.5, False), (1.0, True), (1.5, True), (2.0, True), (2.5, False),
+             (3.0, False), (3.5, False)])
+
+    def test_listener_can_tell_that_an_insert_moved_the_drawn_item(self):
+        seen = self._staleness_after([110, 220, 330, 440, 550, 660, 770, 880], lambda values: values.insert(0, 55))
+        self.assertEqual([start for start, stale in seen if stale], [1.0, 1.5, 2.0])
+
+    def test_listener_can_tell_that_a_chord_was_edited_in_place(self):
+        def change_the_top_note(values):
+            values[2][1] = 999
+        seen = self._staleness_after([110, 220, [330, 440], 550, 660, 770], change_the_top_note)
+        self.assertEqual([stale for start, stale in seen if start == 1.0], [False, True])
 
     def test_tuple_stream_reports_under_its_own_key(self):
         g = self._voice([220])
@@ -1249,8 +1290,9 @@ class TestDrawReports(unittest.TestCase):
         t, cs = _make_streaming_thread(g)
         reports = self._listen(t)
         _tick_through(t, cs, until=0.75)
+        first, second = {keys.rhythm: 'q', keys.amplitude: .1}, {keys.rhythm: 'e', keys.amplitude: .2}
         self.assertEqual([(start, draws['rhy|amp']) for _, start, draws in reports],
-                         [(0.0, (0, None)), (0.5, (1, None)), (0.75, (0, None))])
+                         [(0.0, (0, None, first)), (0.5, (1, None, second)), (0.75, (0, None, first))])
         self.assertTrue(all(keys.rhythm not in draws for _, _, draws in reports))
 
     def test_stream_overridden_by_a_tuple_stream_is_not_reported(self):
@@ -1263,7 +1305,7 @@ class TestDrawReports(unittest.TestCase):
         reports = self._listen(t)
         sent = _tick_through(t, cs, until=0.5)
         self.assertEqual([msg.split('\t')[3] for _, msg in sent], ['0.1', '0.2'])
-        self.assertEqual([draws['amp|pan'] for _, _, draws in reports], [(0, None), (1, None)])
+        self.assertEqual([draws['amp|pan'].item_index for _, _, draws in reports], [0, 1])
         self.assertTrue(all(keys.amplitude not in draws for _, _, draws in reports))
 
     def test_chord_cut_short_by_live_edit_reports_the_notes_that_played(self):
@@ -1278,7 +1320,8 @@ class TestDrawReports(unittest.TestCase):
         _tick_through(t, cs, until=0.5)
         self.assertEqual(
             [(start, draws[keys.frequency], draws[keys.rhythm]) for _, start, draws in reports],
-            [(0.0, (0, 0), (0, None)), (0.0, (0, 1), (0, None)), (0.5, (1, None), (1, None))])
+            [(0.0, (0, 0, 220), (0, None, 'q')), (0.0, (0, 1, 330), (0, None, 'q')),
+             (0.5, (1, None, 550), (1, None, 'e'))])
 
     def test_listener_added_twice_gets_each_report_once(self):
         t, cs = _make_streaming_thread(self._voice([220]))

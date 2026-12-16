@@ -48,7 +48,7 @@ Csound itself is installed separately (https://csound.com/download.html). Its Py
 cd tests
 sh runUnitTests.sh          # runs: uv run python -m unittest discover
 ```
-The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 247 tests as of 2026-12-15.
+The unit tests don't need Csound or audio: the thread tests use a fake Csound object and step the thread with `tick()` (see `_tick_through` in `tests/test_streaming.py`). 250 tests as of 2026-12-15.
 
 ## Core Architecture
 
@@ -99,7 +99,7 @@ There are two ways to play:
   - `gen(quantize=None, generator=None, reset_streams=False)`: flush the buffer and reset cursors (all of them, or one voice tree), snapped to the next Link beat. With `quantize`, the reset is deferred to a boundary.
   - `update_tempos()`: re-apply the Link BPM × `tempo_ratio` to every rhythm stream.
   - `submit(fn, *args, **kwargs)`: queue a call for the note thread to make at the start of its next `tick`, before the buffer fills, so an edit never lands mid-note. Safe from any thread and FIFO. An edit submitted during a drain waits for the next tick. An exception is printed and skipped, and the thread keeps running. thuja-gui is meant to send all its edits this way, while the REPL calls methods directly.
-  - `add_draw_listener(fn)` / `remove_draw_listener(fn)`: `fn(generator, start_time, draws)` is called on the note thread right after each note is sent to Csound (about 100 ms before it plays). `draws` maps each Itemstream's stream key to `Draw(item_index, chord_position)`, with `chord_position` None outside chords. Discarded buffered notes are never reported, and a child's notes are reported with the child. An exception is printed and skipped. Streaming mode only.
+  - `add_draw_listener(fn)` / `remove_draw_listener(fn)`: `fn(generator, start_time, draws)` is called on the note thread right after each note is sent to Csound (about 100 ms before it plays). `draws` maps each Itemstream's stream key to `Draw(item_index, chord_position, element)`, with `chord_position` None outside chords. `element` is the raw item (or chord note) that was drawn. An edit made after the draw can leave the index stale or past the end for up to `lookahead_secs`, so a listener must check that `values` still holds `element` there. Discarded buffered notes are never reported, and a child's notes are reported with the child. An exception is printed and skipped. Streaming mode only.
   - `tick(score_time)`: one pass of the loop (run submitted edits, poll Link, fire a due swap, fill the lookahead buffer, send due notes). `run()` just calls it with `cs.scoreTime()` and sleeps; tests call it directly to step the thread deterministically.
 - `kickoff()` / `ko()`: start Csound from an `.orc` and a keep-alive score (the default starts `i99` reverb for 3600 s), start `CsoundPerformanceThread`, anchor Link sync, then start and return a daemon `NoteGeneratorThread`.
 

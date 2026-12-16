@@ -255,7 +255,7 @@ class NoteGenerator:
         else:
             # Every note of a chord lasts the rhythm item that the chord's last note will draw.
             rhythm_item = self.streams[keys.rhythm].current_item()
-            draws[keys.rhythm] = Draw(self.streams[keys.rhythm].index, None)
+            draws[keys.rhythm] = Draw(self.streams[keys.rhythm].index, None, rhythm_item)
             if isinstance(rhythm_item, list):
                 print("in chording case, rhythm stream must be a flat list - current value is a list (Nested list case)")
                 assert False
@@ -693,11 +693,19 @@ class NoteGeneratorThread(threading.Thread):
                        for a child's note)
           start_time — the note's scheduled start, in Csound score time (in
                        the past if the note was sent late)
-          draws      — {stream key: Draw(item_index, chord_position)} for each
-                       Itemstream in generator.streams that fed the note.
-                       chord_position is None unless the item is a chord.
+          draws      — {stream key: Draw(item_index, chord_position, element)}
+                       for each Itemstream in generator.streams that fed the
+                       note. chord_position is None unless the item is a chord.
+                       element is what was drawn, as written in the stream's
+                       values ('c4', not 261.6), or the one note of a chord.
                        Streams that are functions or constants have no entry.
                        Shared between listeners: don't change it.
+
+        A note is drawn up to lookahead_secs before it's reported, so an edit
+        made in between can leave item_index pointing at another item, or past
+        the end of the list. Check that the stream's values still hold element
+        at item_index (and chord_position) before using them, and expect an
+        IndexError. Equal items can't be told apart this way.
 
         Listeners run on the note thread, so they should return quickly.
         An exception in a listener is printed and doesn't stop dispatch or
