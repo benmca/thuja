@@ -688,12 +688,12 @@ class NoteGeneratorThread(threading.Thread):
             traceback.print_exc()
 
     def add_draw_listener(self, listener):
-        """Call listener(generator, start_time, draws) for each note sent to Csound.
+        """Call listener(generator, start_time, draws) for each note as it comes due.
 
-        The call comes right after the note is sent, normally _dispatch_ahead
-        (100 ms) before it plays. Notes discarded from the lookahead buffer
-        are never reported. A muted generator's notes aren't sent, but they
-        are reported at the time they would have been.
+        The call comes right after the note is sent to Csound, normally
+        _dispatch_ahead (100 ms) before it plays. A muted generator's notes
+        aren't sent, but they are reported when they would have been. Notes
+        discarded from the lookahead buffer are never reported.
 
           generator  — the generator that made the note (the child itself,
                        for a child's note)
@@ -847,9 +847,11 @@ class NoteGeneratorThread(threading.Thread):
                 self.g = self._generators[0]
             # Rebuild cursor list without resetting remaining generators.
             self._rebuild_cursors_no_reset()
-            # Flush the removed generator's future notes, and with them the
-            # remaining generators' (see Open Bugs in tests/todos.md).
-            self._flush_stale_buffer()
+            # Flush all the removed generator's notes. Overdue ones must go too:
+            # a child can't be found muted once its muted parent is gone. The
+            # remaining generators' future notes go with them (see Open Bugs
+            # in tests/todos.md).
+            self._flush_stale_buffer(removed=removed_cursors)
 
     def _rebuild_cursors(self):
         """Rebuild the flat cursor list and heap, resetting all cursors.
@@ -936,21 +938,17 @@ class NoteGeneratorThread(threading.Thread):
 
     def _is_muted(self, generator):
         """True if the generator, or any generator above it in a voice tree, is muted."""
-        if generator.muted:
-            return True
-        silenced = set()
-        # A copy: the console may add or remove a voice while this loops.
-        for root in list(self._generators):
-            self._collect_muted(root, silenced)
-        return generator in silenced
+        # Its own flag comes first: a voice being removed is no longer in any tree.
+        # The list is a copy: the console may add or remove a voice while this loops.
+        return generator.muted or any(
+            self._is_muted_within(root, generator, False) for root in list(self._generators))
 
-    def _collect_muted(self, generator, result):
-        """Collect every muted generator in a tree, with all its descendants, into a set."""
-        if generator.muted:
-            self._collect_tree_members(generator, result)
-        else:
-            for child in generator.generators:
-                self._collect_muted(child, result)
+    def _is_muted_within(self, root, generator, inherited):
+        """True if generator is in root's tree and is muted there. inherited: root's parent is muted."""
+        muted = inherited or root.muted
+        if root is generator:
+            return muted
+        return any(self._is_muted_within(child, generator, muted) for child in root.generators)
 
     def _fill_buffer(self, target_time):
         """Generate notes into the lookahead buffer up to target_time.
@@ -974,10 +972,10 @@ class NoteGeneratorThread(threading.Thread):
                 self._buffer.append(_BufferedNote(start, note_str, cursor, cursor.last_draws))
                 heapq.heappush(self._cursor_heap, (cursor.cur_time, idx, cursor))
 
-    def _flush_stale_buffer(self):
-        """Discard all buffered notes past the current score time."""
+    def _flush_stale_buffer(self, removed=()):
+        """Discard all buffered notes past the current score time, and every note made by `removed`."""
         score_time = self._csound_time()
-        self._buffer = deque(n for n in self._buffer if n.start <= score_time)
+        self._buffer = deque(n for n in self._buffer if n.start <= score_time and n.generator not in removed)
 
     def _fast_forward_to(self, target_time):
         """Generate and discard notes until g.cur_time reaches target_time.

@@ -174,6 +174,8 @@ The following were gaps at the start of the `thuja-language` session and are now
 - A muted voice's notes aren't sent, but their draws are reported at the same times with the same items
 - Muting and unmuting apply to the next note due, including notes already in the lookahead buffer, and the pattern resumes where it would have been
 - Muting a voice silences its children (including one attached while it plays) and grandchildren but not other voices; muting a child leaves its parent playing; unmuting a parent leaves a child that's muted itself silent
+- A muted voice's children are still reported
+- Removing a muted voice while the thread is running late doesn't let its children's overdue notes sound
 - Batch mode ignores the flag
 
 ---

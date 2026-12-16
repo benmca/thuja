@@ -12,10 +12,11 @@ Decisions:
 - The flag is read in `tick()` when a note is due, not when the note is generated. Muting and unmuting therefore apply to the next note instead of waiting out the lookahead, and nothing has to be flushed.
 - Muting a parent silences its whole tree, but doesn't write to the children's flags. A child muted on its own stays muted when its parent is unmuted.
 - `_is_muted()` walks the trees from the thread's roots for each note sent. A parent reference on each generator would be faster to check, but `deepcopy()` would follow it and copy the parent too. The walk also covers a child attached live with `parent.add_generator(child)` and started with `t.add_generator(child)`.
+- `remove_generator()` now discards all the removed tree's buffered notes, overdue ones included (found in review). Before, if the note thread had fallen more than 100 ms behind, removing a muted parent let its child's overdue notes sound, because the child could no longer be found under a muted parent. A direct console call can still interleave with dispatch (#65); `submit()` avoids that.
 - Batch output ignores the flag (decided on the issue). Batch notes are pre-baked strings that don't record their generator.
 - It's an attribute only, like `tempo_ratio`, with no constructor argument or `Line` setter.
 
-Tests: 9 new (`TestMuted` in `test_streaming.py`, `TestGeneratorMuted` in `test_generator.py`). 259 tests, all passing.
+Tests: 11 new (`TestMuted` in `test_streaming.py`, `TestGeneratorMuted` in `test_generator.py`). 261 tests, all passing.
 
 ---
 

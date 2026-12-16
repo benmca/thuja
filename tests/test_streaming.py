@@ -1486,6 +1486,26 @@ class TestMuted(unittest.TestCase):
         child.muted = False
         self.assertEqual([instr for _, instr, _ in self._play(t, cs, 1.0, 1.5)], ['i1', 'i2', 'i3', 'i4'])
 
+    def test_child_of_a_muted_voice_is_still_reported(self):
+        parent, child = self._voice(1), self._voice(2)
+        parent.add_generator(child)
+        parent.muted = True
+        t, cs = _make_streaming_thread(parent)
+        reports = []
+        t.add_draw_listener(lambda voice, start, draws: reports.append((voice, start)))
+        self.assertEqual(self._play(t, cs, 0.0, 1.0), [])
+        self.assertEqual(reports, [(parent, 0.0), (child, 0.0), (parent, 0.5), (child, 0.5)])
+
+    def test_removing_a_muted_voice_late_does_not_sound_its_children(self):
+        parent, child = self._voice(1), self._voice(2)
+        parent.add_generator(child)
+        parent.muted = True
+        t, cs = _make_streaming_thread(parent)
+        self._play(t, cs, 0.0, 0.25)
+        t.submit(t.remove_generator, parent)
+        # The thread stalls until 1.0, so the child's notes at 0.5 and 1.0 are due when it's removed.
+        self.assertEqual(self._play(t, cs, 1.0, 1.5), [])
+
     def test_unmuting_a_parent_leaves_a_muted_child_muted(self):
         parent, child = self._voice(1), self._voice(2)
         parent.add_generator(child)
