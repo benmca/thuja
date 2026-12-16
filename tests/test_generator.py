@@ -627,7 +627,7 @@ class TestGenerators(unittest.TestCase):
         # being overwritten by the else branch, and didn't return self.
         od = OrderedDict([(keys.instrument, Itemstream([1]))])
         g = NoteGenerator().with_streams(od)
-        self.assertIs(g.streams, od)
+        self.assertEqual(g.streams, od)
 
     def test_with_streams_plain_dict(self):
         d = [(keys.instrument, Itemstream([1]))]
@@ -1169,6 +1169,95 @@ class TestStreamRangeOnGenerators(unittest.TestCase):
         copied = parent.deepcopy_tree()
         self.assertEqual(copied.streams[keys.pan].range, (0, 90, 1))
         self.assertEqual(copied.generators[0].streams[keys.pan].range, (0, 90, 1))
+
+
+class TestPlainValueStreams(unittest.TestCase):
+    # #64: a plain value set on a generator becomes an Itemstream, whichever way it's set.
+
+    def _assert_wrapped(self, g, values):
+        self.assertIsInstance(g.streams[keys.pan], Itemstream)
+        self.assertEqual(g.streams[keys.pan].values, values)
+
+    def test_every_way_of_setting_a_stream_wraps_a_plain_value(self):
+        def assign(v):
+            g = NoteGenerator(streams=OrderedDict())
+            g.streams[keys.pan] = v
+            return g
+
+        def replace(v):
+            g = NoteGenerator()
+            g.streams = {keys.pan: v}
+            return g
+
+        def update(v):
+            g = NoteGenerator(streams=OrderedDict())
+            g.streams.update({keys.pan: v})
+            return g
+
+        def set_default(v):
+            g = NoteGenerator(streams=OrderedDict())
+            g.streams.setdefault(keys.pan, v)
+            return g
+
+        def set_stream(v):
+            g = Line()
+            g.set_stream(keys.pan, v)
+            return g
+
+        ways = {
+            'constructor': lambda v: NoteGenerator(streams=OrderedDict([(keys.pan, v)])),
+            'with_streams': lambda v: NoteGenerator().with_streams([(keys.pan, v)]),
+            'update_stream': lambda v: Line().update_stream(keys.pan, v),
+            'assignment': assign,
+            'replacing streams': replace,
+            'streams.update': update,
+            'streams.setdefault': set_default,
+            'set_stream': set_stream,
+        }
+        for name, way in ways.items():
+            for value, expected in ((45, [45]), (0, [0]), (None, [None]), ('10 80', ['10', '80']),
+                                    ('', ['']), ([10, 80], [10, 80])):
+                with self.subTest(way=name, value=value):
+                    self._assert_wrapped(way(value), expected)
+
+    def test_itemstreams_and_callables_are_stored_unchanged(self):
+        stream = Itemstream([1, 2])
+        fn = lambda note: 1
+        g = NoteGenerator(streams=OrderedDict([(keys.pan, stream), (keys.distance, fn)]))
+        self.assertIs(g.streams[keys.pan], stream)
+        self.assertIs(g.streams[keys.distance], fn)
+
+    def test_copies_keep_wrapping(self):
+        for copier in ('deepcopy', 'deepcopy_tree'):
+            with self.subTest(copier):
+                parent = Line()
+                parent.add_generator(Line())
+                copied = getattr(parent, copier)()
+                for g in [copied] + copied.generators:
+                    g.streams[keys.pan] = 80
+                    self._assert_wrapped(g, [80])
+                self.assertEqual(parent.streams[keys.pan].values, [45])
+
+    def test_plain_values_generate_the_same_notes_as_before(self):
+        # Expected notes were generated before #64, when plain values weren't wrapped.
+        g = NoteGenerator(
+            streams=OrderedDict([
+                (keys.instrument, 1),
+                (keys.rhythm, Itemstream(['q', 'e'], notetype=notetypes.rhythm)),
+                (keys.duration, .1),
+                (keys.amplitude, 1),
+                (keys.frequency, Itemstream([220, [330, 440]])),
+                (keys.pan, 45),
+            ]),
+            note_limit=4
+        )
+        g.generate_notes()
+        self.assertEqual([note.split() for note in g.notes], [
+            ['i1', '0.0', '0.1', '1', '220', '45'],
+            ['i1', '0.5', '0.1', '1', '330', '45'],
+            ['i1', '0.5', '0.1', '1', '440', '45'],
+            ['i1', '0.75', '0.1', '1', '220', '45'],
+        ])
 
 
 if __name__ == '__main__':

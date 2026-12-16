@@ -22,7 +22,30 @@ import ctcsound
 
 
 
+class Streams(OrderedDict):
+    """A generator's streams: pfield name -> Itemstream or callable.
+
+    Any other value becomes an Itemstream when it's set. A string is split on spaces.
+    """
+
+    def __setitem__(self, key, value):
+        if isinstance(value, str):
+            # `or value` keeps an empty string as a single item
+            value = value.split() or value
+        if not isinstance(value, Itemstream) and not callable(value):
+            value = Itemstream(value)
+        super().__setitem__(key, value)
+
+
 class NoteGenerator:
+
+    @property
+    def streams(self):
+        return self._streams
+
+    @streams.setter
+    def streams(self, streams):
+        self._streams = None if streams is None else Streams(streams)
 
     def __init__(self, note_limit=0,
                  start_time=0.0,
@@ -49,11 +72,7 @@ class NoteGenerator:
         """
         self.name = name
         self.start_time = start_time
-        self.streams = None
-        if isinstance(streams, OrderedDict):
-            self.streams = streams
-        elif streams is not None:
-            self.streams = OrderedDict(streams)
+        self.streams = streams
         self.note_limit = note_limit
 
         self.cur_time = 0.0
@@ -93,10 +112,8 @@ class NoteGenerator:
         self.last_draws = {}
 
     def with_streams(self, streams):
-        if isinstance(streams, OrderedDict):
+        if streams is not None:
             self.streams = streams
-        elif streams is not None:
-            self.streams = OrderedDict(streams)
         return self
 
     def with_pfields(self, pfields):
@@ -135,17 +152,7 @@ class NoteGenerator:
         return self
 
     def set_stream(self, k, v):
-        if isinstance(v, Itemstream):
-            self.streams[k] = v
-        elif isinstance(v, str):
-            self.streams[k] = Itemstream(v.split())
-        elif isinstance(v, list):
-            self.streams[k] = Itemstream(v)
-        elif callable(v):
-            self.streams[k] = v
-        else:
-            # assume this is a single item and pass value through to ItemStream
-            self.streams[k] = Itemstream(v)
+        self.streams[k] = v
 
     def generate_score(self, filename=None):
         self.note_count = 0
@@ -217,9 +224,7 @@ class NoteGenerator:
         for key in self.streams.keys():
             if key is keys.rhythm:
                 continue
-            if not isinstance(self.streams[key], Itemstream) and not callable(self.streams[key]):
-                note.pfields[key] = self.streams[key]
-            elif isinstance(self.streams[key], Itemstream):
+            if isinstance(self.streams[key], Itemstream):
                 stream = self.streams[key]
                 value = stream.get_next_value()
                 draws[key] = stream.last_draw
@@ -704,7 +709,7 @@ class NoteGeneratorThread(threading.Thread):
                        note. chord_position is None unless the item is a chord.
                        element is what was drawn, as written in the stream's
                        values ('c4', not 261.6), or the one note of a chord.
-                       Streams that are functions or constants have no entry.
+                       Streams that are functions have no entry.
                        Shared between listeners: don't change it.
 
         A note is drawn up to lookahead_secs before it's reported, so an edit
