@@ -4,6 +4,29 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-15 — Draw reports at send time (#54)
+
+thuja-gui's playhead (benmca/thuja-gui#1) has to light the item that's sounding now. Stream positions can't tell it that: they run up to `lookahead_secs` ahead of the music, and some of the notes they produced get discarded. `NoteGeneratorThread.add_draw_listener(fn)` now calls `fn(generator, start_time, draws)` right after each note goes to Csound, and `remove_draw_listener(fn)` stops it. `draws` maps each Itemstream's stream key to a `Draw(item_index, chord_position, element)`.
+
+How it works: `Itemstream.get_next_value()` leaves a `Draw` in `last_draw`, taken from the same read that produced the value. `generate_next_note()` collects them into a new dict per note, `last_draws`. `_fill_buffer()` stores that dict and the generator with the note, so `_buffer` now holds `_BufferedNote(start, note_str, generator, draws)` instead of `(start, note_str)` pairs. Discarding a note discards its report with it.
+
+Decisions:
+- Every mapping value is a `Draw`, with `chord_position` None outside chords, rather than an int that becomes a tuple for chords. Listeners don't have to check types.
+- A `Draw` carries `element`, the raw item it drew (found in review). Notes are drawn up to `lookahead_secs` before they're reported, so after a live edit an index can point at another item or past the end: cutting an 8-item list to 2 gave indices 3, 4 and 5. Listeners compare `element` with what `values` holds there now. For a chord it's the one note and not the list, because an in-place edit would change the list in the report too. Equal items can't be told apart, so a playhead could light a neighbour with the same value.
+- All notes of a chord report the same rhythm item: the one that sets their `note.rhythm`. The generator only draws that item on the chord's last note and peeks at it before then.
+- Only Itemstreams in `generator.streams` are reported. Functions and constants draw nothing. Itemstreams that a post_process draws from `context` aren't reported either.
+- If a tuple stream overrides a p-field that an earlier stream already drew, the earlier stream isn't reported: its item didn't make the note.
+- `start_time` is the scheduled start, not the send time, so a note sent late reports a time in the past.
+- Batch mode doesn't report. Its notes are pre-baked strings with no buffer entry to carry the record.
+- A raising listener is printed to stderr and skipped, like a failing `submit()` edit. Both now go through `_call_reporting_errors()`.
+- `generate_next_note()` still returns a string, so batch mode and existing callers are unchanged.
+
+Found along the way, not fixed here (Open Bugs in `tests/todos.md`): `remove_generator()` silences the remaining voices for up to `lookahead_secs`, because it flushes their buffered notes too and nothing regenerates them.
+
+Tests: 17 new (`TestDrawReports` in `test_streaming.py`). Existing tests that unpacked `_buffer` pairs now read the named fields. 250 tests, all passing.
+
+---
+
 ## 2026-12-14 — Edit queue on NoteGeneratorThread (#53)
 
 thuja-gui (benmca/thuja-gui#1) edits generators from its own thread while the note thread is generating. An edit that lands partway through `generate_next_note()` can see half-changed state. `NoteGeneratorThread.submit(fn, *args, **kwargs)` queues a call for the note thread to make at the start of its next `tick()`, before Link polling and before the buffer fills, so an edit always falls between two notes. thuja-gui is meant to send all its edits this way. This holds in batch mode too, where edits run before notes are sent. REPL usage is unchanged: direct calls from the console work as before.

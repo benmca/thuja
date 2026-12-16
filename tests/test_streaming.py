@@ -54,6 +54,19 @@ def _make_streaming_thread(g, current_score_time=0.0, link_follower=None):
     return t, cs_mock
 
 
+def _link_stub():
+    """A LinkFollower at 120 bpm whose next beat or bar boundary is at score time 2.0."""
+    lf = MagicMock()
+    lf.connected = False          # tick() doesn't poll for BPM changes
+    lf.bpm = 120.0
+    lf.quantum = 4
+    lf.current_beat.return_value = 0.0
+    lf.probe_sync.return_value = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    lf.next_boundary.return_value = 4.0
+    lf.csound_time_for_beat.return_value = 2.0
+    return lf
+
+
 def _tick_through(t, cs, until=None, step=0.05, times=None):
     """Tick t at score times 0, step, 2*step, ... up to `until`, or at `times`.
 
@@ -251,8 +264,8 @@ class TestBufferHelpers(unittest.TestCase):
         cs.scoreTime.return_value = 1.0
         t._flush_stale_buffer()
         # Only notes at or before score_time=1.0 remain
-        for start, _ in t._buffer:
-            self.assertLessEqual(start, 1.0)
+        for note in t._buffer:
+            self.assertLessEqual(note.start, 1.0)
 
     def test_fast_forward_advances_cur_time(self):
         g = _simple_generator(note_limit=0, tempo=120)
@@ -291,8 +304,8 @@ class TestStreamingTempoChange(unittest.TestCase):
         self.assertGreater(len(t._buffer), 0)
         t._poll_link()
         # Notes past score_time=1.0 should be gone
-        for start, _ in t._buffer:
-            self.assertLessEqual(start, 1.0)
+        for note in t._buffer:
+            self.assertLessEqual(note.start, 1.0)
 
     def test_tempo_change_updates_rhythm_stream(self):
         g = _simple_generator(note_limit=0, tempo=120)
@@ -561,10 +574,10 @@ class TestStreamingChildReset(unittest.TestCase):
         t, _ = _make_streaming_thread(parent, current_score_time=1.0)
         t._fill_buffer(5.0)
         total_before = len(t._buffer)
-        future_before = sum(1 for start, _ in t._buffer if start > 1.0)
+        future_before = sum(1 for note in t._buffer if note.start > 1.0)
         self.assertGreater(future_before, 0)
         t.gen()
-        future_after = sum(1 for start, _ in t._buffer if start > 1.0)
+        future_after = sum(1 for note in t._buffer if note.start > 1.0)
         self.assertEqual(future_after, 0)
 
     def test_fill_after_reset_produces_notes(self):
@@ -669,7 +682,7 @@ class TestMultiGenerator(unittest.TestCase):
         cpt_mock = MagicMock()
         t = NoteGeneratorThread([g1, g2], cs_mock, cpt_mock, streaming=True)
         t._fill_buffer(2.0)
-        instruments = set(n.split()[0] for _, n in t._buffer)
+        instruments = set(n.note_str.split()[0] for n in t._buffer)
         self.assertIn('i1', instruments)
         self.assertIn('i2', instruments)
 
@@ -681,7 +694,7 @@ class TestMultiGenerator(unittest.TestCase):
         g1.streams[keys.instrument] = Itemstream([1])
         t, _ = _make_streaming_thread(g1)
         t._fill_buffer(2.0)
-        instruments_before = set(n.split()[0] for _, n in t._buffer)
+        instruments_before = set(n.note_str.split()[0] for n in t._buffer)
         self.assertIn('i1', instruments_before)
         self.assertNotIn('i2', instruments_before)
 
@@ -692,7 +705,7 @@ class TestMultiGenerator(unittest.TestCase):
         t._buffer.clear()
         # Fill to 4.0 — g1 continues from ~2.0, g2 starts fresh at 0.0
         t._fill_buffer(4.0)
-        instruments_after = set(n.split()[0] for _, n in t._buffer)
+        instruments_after = set(n.note_str.split()[0] for n in t._buffer)
         self.assertIn('i1', instruments_after)
         self.assertIn('i2', instruments_after)
 
@@ -731,7 +744,7 @@ class TestMultiGenerator(unittest.TestCase):
         # g1 should keep its position
         self.assertEqual(g1.cur_time, g1_time_before_remove)
         t._fill_buffer(4.0)
-        instruments = set(n.split()[0] for _, n in t._buffer)
+        instruments = set(n.note_str.split()[0] for n in t._buffer)
         self.assertIn('i1', instruments)
         self.assertNotIn('i2', instruments)
 
@@ -1064,17 +1077,6 @@ class TestEditQueue(unittest.TestCase):
         g.streams[keys.instrument] = Itemstream([instr])
         return g
 
-    def _link_stub(self):
-        lf = MagicMock()
-        lf.connected = False          # tick() doesn't poll for BPM changes
-        lf.bpm = 120.0
-        lf.quantum = 4
-        lf.current_beat.return_value = 0.0
-        lf.probe_sync.return_value = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-        lf.next_boundary.return_value = 4.0
-        lf.csound_time_for_beat.return_value = 2.0
-        return lf
-
     def _play(self, edit, submitted, with_link=False, edit_at=1.0):
         """Tick to edit_at, make the edit (directly or by submit), tick on to 5 s.
 
@@ -1082,7 +1084,7 @@ class TestEditQueue(unittest.TestCase):
         Returns the notes sent and g2.
         """
         g1, g2 = self._voice(1), self._voice(2)
-        lf = self._link_stub() if with_link else None
+        lf = _link_stub() if with_link else None
         t, cs = _make_streaming_thread(g1, link_follower=lf)
         before = [i * 0.05 for i in range(int(round(edit_at / 0.05)))]
         after = [edit_at + i * 0.05 for i in range(int(round((5.0 - edit_at) / 0.05)) + 1)]
@@ -1176,7 +1178,7 @@ class TestAddGeneratorCursorSetup(unittest.TestCase):
         t.tick(0.0)   # pick up the added voice if the racing tick missed it
 
         sent = [c.args[0].split('\t') for c in t.cpt.inputMessage.call_args_list]
-        buffered = [note.split() for _, note in t._buffer]
+        buffered = [note.note_str.split() for note in t._buffer]
         return sorted((n[0], float(n[1])) for n in sent + buffered)
 
     def test_add_during_first_fill_plays_every_note_once(self):
@@ -1187,6 +1189,247 @@ class TestAddGeneratorCursorSetup(unittest.TestCase):
         # The usual live setup: ko() with no generator, then add_generator.
         notes = self._add_while_note_thread_ticks(None)
         self.assertEqual(notes, [('i2', 0.0), ('i2', 0.5)])
+
+
+# ---------------------------------------------------------------------------
+# Draw reports: which items made each note, reported when it's sent (#54)
+# ---------------------------------------------------------------------------
+
+class TestDrawReports(unittest.TestCase):
+
+    def _voice(self, freqs, rhythms=('q',), streammode=streammodes.sequence, seed=1):
+        g = _simple_generator(note_limit=0)
+        g.time_limit = 4.0
+        g.streams[keys.rhythm] = Itemstream(list(rhythms), notetype=notetypes.rhythm, tempo=120)
+        g.streams[keys.frequency] = Itemstream(list(freqs), streammode=streammode, seed=seed)
+        return g
+
+    def _listen(self, t):
+        """Register a listener on t; returns the list its (generator, start, draws) land in."""
+        reports = []
+        t.add_draw_listener(lambda *report: reports.append(report))
+        return reports
+
+    def test_each_sent_note_reports_generator_start_time_and_item_indices(self):
+        g = self._voice([220, 330, 440], rhythms=['q', 'e'])
+        t, cs = _make_streaming_thread(g)
+        reports = self._listen(t)
+        sent = _tick_through(t, cs, until=1.2)
+        self.assertEqual([start for _, start, _ in reports], [0.0, 0.5, 0.75, 1.25])
+        self.assertEqual([round(s, 6) for s, _ in sent], [0.0, 0.5, 0.75, 1.25])
+        self.assertTrue(all(voice is g for voice, _, _ in reports))
+        indices = [{key: draw.item_index for key, draw in draws.items()} for _, _, draws in reports]
+        constant = {keys.instrument: 0, keys.duration: 0, keys.amplitude: 0}
+        self.assertEqual(indices, [
+            {keys.frequency: 0, keys.rhythm: 0, **constant},
+            {keys.frequency: 1, keys.rhythm: 1, **constant},
+            {keys.frequency: 2, keys.rhythm: 0, **constant},
+            {keys.frequency: 0, keys.rhythm: 1, **constant},
+        ])
+
+    def test_chord_notes_report_item_index_and_chord_position(self):
+        g = self._voice([220, [330, 440, 550], 660], rhythms=['q', 'e', 's'])
+        t, cs = _make_streaming_thread(g)
+        reports = self._listen(t)
+        _tick_through(t, cs, until=0.75)
+        self.assertEqual(
+            [(start, draws[keys.frequency], draws[keys.rhythm]) for _, start, draws in reports], [
+                (0.0, (0, None, 220), (0, None, 'q')),
+                (0.5, (1, 0, 330), (1, None, 'e')),   # every chord note lasts the same rhythm item
+                (0.5, (1, 1, 440), (1, None, 'e')),
+                (0.5, (1, 2, 550), (1, None, 'e')),
+                (0.75, (2, None, 660), (2, None, 's')),
+            ])
+
+    def _stale(self, stream, draw):
+        """The check add_draw_listener() documents: does the drawn place still hold what was drawn?"""
+        try:
+            now = stream.values[draw.item_index]
+            if draw.chord_position is not None:
+                now = now[draw.chord_position]
+        except IndexError:
+            return True
+        return now != draw.element
+
+    def _staleness_after(self, values, edit):
+        """Play values, make the edit at 1.0 s, and return (start, stale?) as each note is reported."""
+        g = self._voice(values)
+        t, cs = _make_streaming_thread(g)
+        stream = g.streams[keys.frequency]
+        seen = []
+        t.add_draw_listener(lambda _, start, draws: seen.append((start, self._stale(stream, draws[keys.frequency]))))
+        _tick_through(t, cs, times=[0.0, 0.5])
+        t.submit(edit, stream.values)
+        _tick_through(t, cs, times=[1.0 + i * 0.05 for i in range(51)])
+        return seen
+
+    def test_listener_can_tell_that_a_shrunk_list_made_an_index_stale(self):
+        def keep_two(values):
+            del values[2:]
+        # Notes up to 2.0 were drawn before the edit. Those after it draw from the short list.
+        self.assertEqual(
+            self._staleness_after([110, 220, 330, 440, 550, 660, 770, 880], keep_two),
+            [(0.0, False), (0.5, False), (1.0, True), (1.5, True), (2.0, True), (2.5, False),
+             (3.0, False), (3.5, False)])
+
+    def test_listener_can_tell_that_an_insert_moved_the_drawn_item(self):
+        seen = self._staleness_after([110, 220, 330, 440, 550, 660, 770, 880], lambda values: values.insert(0, 55))
+        self.assertEqual([start for start, stale in seen if stale], [1.0, 1.5, 2.0])
+
+    def test_listener_can_tell_that_a_chord_was_edited_in_place(self):
+        def change_the_top_note(values):
+            values[2][1] = 999
+        seen = self._staleness_after([110, 220, [330, 440], 550, 660, 770], change_the_top_note)
+        self.assertEqual([stale for start, stale in seen if start == 1.0], [False, True])
+
+    def test_tuple_stream_reports_under_its_own_key(self):
+        g = self._voice([220])
+        del g.streams[keys.rhythm], g.streams[keys.amplitude]
+        g.streams['rhy|amp'] = Itemstream(
+            mapping_keys=[keys.rhythm, keys.amplitude], mapping_lists=[['q', 'e'], [.1, .2]])
+        t, cs = _make_streaming_thread(g)
+        reports = self._listen(t)
+        _tick_through(t, cs, until=0.75)
+        first, second = {keys.rhythm: 'q', keys.amplitude: .1}, {keys.rhythm: 'e', keys.amplitude: .2}
+        self.assertEqual([(start, draws['rhy|amp']) for _, start, draws in reports],
+                         [(0.0, (0, None, first)), (0.5, (1, None, second)), (0.75, (0, None, first))])
+        self.assertTrue(all(keys.rhythm not in draws for _, _, draws in reports))
+
+    def test_stream_overridden_by_a_tuple_stream_is_not_reported(self):
+        # The tuple supplies the amplitude after the amp stream drew one, so
+        # only the tuple's item made the note.
+        g = self._voice([220])
+        g.streams['amp|pan'] = Itemstream(
+            mapping_keys=[keys.amplitude, keys.pan], mapping_lists=[[.1, .2], [10, 80]])
+        t, cs = _make_streaming_thread(g)
+        reports = self._listen(t)
+        sent = _tick_through(t, cs, until=0.5)
+        self.assertEqual([msg.split('\t')[3] for _, msg in sent], ['0.1', '0.2'])
+        self.assertEqual([draws['amp|pan'].item_index for _, _, draws in reports], [0, 1])
+        self.assertTrue(all(keys.amplitude not in draws for _, _, draws in reports))
+
+    def test_chord_cut_short_by_live_edit_reports_the_notes_that_played(self):
+        g = self._voice([[220, 330, 440], 550], rhythms=['q', 'e', 's'])
+
+        def drop_the_last_chord_note(note):   # a post_process, so the edit lands mid-chord
+            if note.pfields[keys.frequency] == 330:
+                g.streams[keys.frequency].values[0].pop()
+        g.post_processes = [drop_the_last_chord_note]
+        t, cs = _make_streaming_thread(g)
+        reports = self._listen(t)
+        _tick_through(t, cs, until=0.5)
+        self.assertEqual(
+            [(start, draws[keys.frequency], draws[keys.rhythm]) for _, start, draws in reports],
+            [(0.0, (0, 0, 220), (0, None, 'q')), (0.0, (0, 1, 330), (0, None, 'q')),
+             (0.5, (1, None, 550), (1, None, 'e'))])
+
+    def test_listener_added_twice_gets_each_report_once(self):
+        t, cs = _make_streaming_thread(self._voice([220]))
+        starts = []
+
+        def listener(generator, start, draws):
+            starts.append(start)
+        t.add_draw_listener(listener)
+        t.add_draw_listener(listener)
+        _tick_through(t, cs, until=0.5)
+        self.assertEqual(starts, [0.0, 0.5])
+
+    def test_batch_mode_sends_notes_without_reports(self):
+        g = _simple_generator(note_limit=2)
+        g.generate_notes()
+        t = NoteGeneratorThread(g, MagicMock(), MagicMock(), streaming=False)
+        reports = self._listen(t)
+        sent = _tick_through(t, t.cs, times=[0.0, 1.0])
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(reports, [])
+
+    def test_removed_listener_gets_no_more_reports(self):
+        t, cs = _make_streaming_thread(self._voice([220]))
+        once, always = [], []
+
+        def unregister_after_first(generator, start, draws):
+            once.append(start)
+            t.remove_draw_listener(unregister_after_first)
+        t.add_draw_listener(unregister_after_first)
+        t.add_draw_listener(lambda generator, start, draws: always.append(start))
+        _tick_through(t, cs, until=1.0)
+        self.assertEqual(once, [0.0])
+        # The removal happened partway through a report; the next listener still got it.
+        self.assertEqual(always, [0.0, 0.5, 1.0])
+        t.remove_draw_listener(unregister_after_first)   # already gone: no error
+
+    def test_raising_listener_does_not_stop_dispatch_or_other_listeners(self):
+        t, cs = _make_streaming_thread(self._voice([220]))
+
+        def broken(generator, start, draws):
+            raise ValueError('bad listener')
+        t.add_draw_listener(broken)
+        reports = self._listen(t)
+        with redirect_stderr(io.StringIO()) as err:
+            sent = _tick_through(t, cs, until=1.0)
+        self.assertIn('ValueError: bad listener', err.getvalue())
+        self.assertEqual([round(s, 6) for s, _ in sent], [0.0, 0.5, 1.0])
+        self.assertEqual([start for _, start, _ in reports], [0.0, 0.5, 1.0])
+
+    # The tests below check reports against what Csound received: looking each
+    # reported index up in the pitch list must give the frequency that was sent.
+
+    PITCHES = [220, 330, 440, 550, 660]
+
+    def _assert_reports_match_sent(self, reports, sent):
+        self.assertEqual(
+            [(round(start, 6), str(self.PITCHES[draws[keys.frequency].item_index]))
+             for _, start, draws in reports],
+            [(round(start, 6), msg.split('\t')[4]) for start, msg in sent])
+
+    def test_reported_indices_match_the_notes_sent_in_every_mode(self):
+        for mode in (streammodes.sequence, streammodes.random, streammodes.heap):
+            with self.subTest(mode=mode):
+                t, cs = _make_streaming_thread(self._voice(self.PITCHES, rhythms=['s'], streammode=mode))
+                reports = self._listen(t)
+                sent = _tick_through(t, cs, until=4.0)
+                self.assertGreater(len(sent), 2 * len(self.PITCHES))
+                self._assert_reports_match_sent(reports, sent)
+
+    def test_notes_discarded_by_gen_are_not_reported(self):
+        t, cs = _make_streaming_thread(self._voice(self.PITCHES))
+        reports = self._listen(t)
+        sent = _tick_through(t, cs, times=[0.0, 0.5, 0.7])
+        t.gen()   # drops the buffered notes up to 2.7, keeping stream positions
+        sent += _tick_through(t, cs, times=[0.75 + i * 0.05 for i in range(60)])
+        self.assertGreater(len(sent), 5)
+        self._assert_reports_match_sent(reports, sent)
+
+    def test_notes_discarded_by_a_tempo_change_are_not_reported(self):
+        lf = _link_stub()
+        lf.connected = True
+        lf.poll.return_value = None
+        t, cs = _make_streaming_thread(self._voice(self.PITCHES), link_follower=lf)
+        reports = self._listen(t)
+        sent = _tick_through(t, cs, times=[0.0, 0.5, 1.0])
+        lf.poll.side_effect = [60.0] + [None] * 60   # one change; the next beat is stubbed at 2.0
+        sent += _tick_through(t, cs, times=[1.05 + i * 0.05 for i in range(60)])
+        self.assertEqual([round(s, 6) for s, _ in sent], [0.0, 0.5, 1.0, 2.0, 3.0])
+        self._assert_reports_match_sent(reports, sent)
+
+    def test_notes_discarded_by_remove_generator_are_not_reported(self):
+        kept, removed = self._voice(self.PITCHES), self._voice(self.PITCHES)
+        t, cs = _make_streaming_thread([kept, removed])
+        reports = self._listen(t)
+        sent = _tick_through(t, cs, times=[0.0, 0.5, 1.0])
+        t.remove_generator(removed)
+        sent += _tick_through(t, cs, times=[1.05 + i * 0.05 for i in range(60)])
+        self.assertEqual([start for voice, start, _ in reports if voice is removed], [0.0, 0.5, 1.0])
+        self._assert_reports_match_sent(reports, sent)
+
+    def test_child_notes_are_reported_with_the_child(self):
+        parent, child = _parent_with_child(parent_time_limit=2.0, child_start_time=1.0)
+        t, cs = _make_streaming_thread(parent)
+        reports = self._listen(t)
+        _tick_through(t, cs, until=2.0)
+        self.assertEqual([start for voice, start, _ in reports if voice is parent], [0.0, 0.5, 1.0, 1.5])
+        self.assertEqual([start for voice, start, _ in reports if voice is child], [1.0, 1.5])
+        self.assertEqual(len(reports), 6)
 
 
 if __name__ == '__main__':

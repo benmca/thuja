@@ -5,7 +5,7 @@ import sys
 from operator import truediv
 
 from thuja.streamkeys import StreamKey, keys
-from thuja.itemstream import Itemstream, notetypes, streammodes
+from thuja.itemstream import Draw, Itemstream, notetypes, streammodes
 from thuja.event import Event
 from collections import OrderedDict, namedtuple, deque
 import copy
@@ -86,6 +86,8 @@ class NoteGenerator:
 
         self.generators = []
         self.tempo_ratio = 1.0
+        # which item each Itemstream stream drew for the last generated note: {stream key: Draw}
+        self.last_draws = {}
 
     def with_streams(self, streams):
         if isinstance(streams, OrderedDict):
@@ -187,6 +189,7 @@ class NoteGenerator:
         This is the single-note equivalent of generate_notes(). It drives the
         same algorithm one iteration at a time so NoteGeneratorThread can fill
         a lookahead buffer on demand rather than pre-baking the full score.
+        Each note leaves a new {stream key: Draw} dict in last_draws.
         Call reset_cursor() to restart from the beginning.
         """
         # 0 means "no limit" for both note_limit and time_limit.
@@ -206,6 +209,7 @@ class NoteGenerator:
         note = Event(pfields=self.pfields, start_time=self.cur_time)
         note_is_chording = False
         rhythm = None
+        draws = {}
 
         for key in self.streams.keys():
             if key is keys.rhythm:
@@ -213,9 +217,14 @@ class NoteGenerator:
             if not isinstance(self.streams[key], Itemstream) and not callable(self.streams[key]):
                 note.pfields[key] = self.streams[key]
             elif isinstance(self.streams[key], Itemstream):
-                value = self.streams[key].get_next_value()
+                stream = self.streams[key]
+                value = stream.get_next_value()
+                draws[key] = stream.last_draw
                 if isinstance(value, dict):
                     for item in value.keys():
+                        if item != key:
+                            # this value replaces the one that pfield's own stream drew
+                            draws.pop(item, None)
                         if item == keys.rhythm:
                             rhythm = utils.rhythm_to_duration(value[item], self.streams[key].tempo)
                         elif item == "freq":
@@ -236,13 +245,17 @@ class NoteGenerator:
             elif note.rhythm is not None:
                 self.cur_time = self.cur_time + note.rhythm
             elif keys.rhythm in self.streams and self.streams[keys.rhythm] is not None:
-                rhythm = self.streams[keys.rhythm].get_next_value()
+                rhythm_stream = self.streams[keys.rhythm]
+                rhythm = rhythm_stream.get_next_value()
+                draws[keys.rhythm] = rhythm_stream.last_draw
                 self.cur_time = self.cur_time + rhythm
                 note.rhythm = rhythm
             else:
                 pass
         else:
+            # Every note of a chord lasts the rhythm item that the chord's last note will draw.
             rhythm_item = self.streams[keys.rhythm].current_item()
+            draws[keys.rhythm] = Draw(self.streams[keys.rhythm].index, None, rhythm_item)
             if isinstance(rhythm_item, list):
                 print("in chording case, rhythm stream must be a flat list - current value is a list (Nested list case)")
                 assert False
@@ -288,6 +301,7 @@ class NoteGenerator:
         if (note.pfields[keys.start_time] + note.pfields[keys.duration]) > self.score_dur:
             self.score_dur = (note.pfields[keys.start_time] + note.pfields[keys.duration])
 
+        self.last_draws = draws
         return str(note) + "\n"
 
     def reset_cursor(self, reset_streams=False):
@@ -535,6 +549,9 @@ class Line(NoteGenerator):
 
 _PendingSwap = namedtuple('PendingSwap', ['notes', 'target_beat'])
 
+# A generated note waiting in the lookahead buffer, with what its draw report will say.
+_BufferedNote = namedtuple('BufferedNote', ['start', 'note_str', 'generator', 'draws'])
+
 
 class NoteGeneratorThread(threading.Thread):
 
@@ -557,7 +574,7 @@ class NoteGeneratorThread(threading.Thread):
         self._pending_swap = None
         self._streaming = streaming
         self._lookahead_secs = lookahead_secs
-        self._buffer = deque()   # (start_time_float, note_str) pairs, time-ordered
+        self._buffer = deque()   # _BufferedNotes, time-ordered
         self._dispatch_ahead = 0.1  # dispatch notes up to 100ms before due time
         self._probe_interval = 2.0  # seconds between sync probes
         self._last_probe_time = 0.0
@@ -569,6 +586,7 @@ class NoteGeneratorThread(threading.Thread):
         # Reentrant, so a post_process that adds a generator can't deadlock.
         self._cursor_lock = threading.RLock()
         self._edits = queue.SimpleQueue()   # (fn, args, kwargs) submitted via submit()
+        self._draw_listeners = []
         return
 
     def run(self):
@@ -594,15 +612,16 @@ class NoteGeneratorThread(threading.Thread):
 
         if self._streaming:
             self._fill_buffer(score_time + self._lookahead_secs)
-            while self._buffer and self._buffer[0][0] <= score_time + self._dispatch_ahead:
-                start, note_str = self._buffer.popleft()
-                n = note_str.split()
-                n[1] = '{:.6f}'.format(max(0.0, start - score_time))
+            while self._buffer and self._buffer[0].start <= score_time + self._dispatch_ahead:
+                note = self._buffer.popleft()
+                n = note.note_str.split()
+                n[1] = '{:.6f}'.format(max(0.0, note.start - score_time))
                 self.cpt.inputMessage('\t'.join(n))
-                beat_at_sched = self.link_follower.current_beat(start) if self.link_follower else None
+                self._report_draws(note)
+                beat_at_sched = self.link_follower.current_beat(note.start) if self.link_follower else None
                 # if beat_at_sched is not None:
                 #     print("[dispatch] sched={:.4f} score={:.4f} beat={:.4f} beat%1={:.4f}".format(
-                #         start, score_time, beat_at_sched, beat_at_sched % 1), flush=True)
+                #         note.start, score_time, beat_at_sched, beat_at_sched % 1), flush=True)
         else:
             if not self.lock.locked():
                 self.lock.acquire()
@@ -652,11 +671,67 @@ class NoteGeneratorThread(threading.Thread):
         """Run the functions queued by submit() when this call began, in order."""
         for _ in range(self._edits.qsize()):
             fn, args, kwargs = self._edits.get_nowait()
-            try:
-                fn(*args, **kwargs)
-            except Exception:
-                print("Submitted edit {!r} failed:".format(fn), file=sys.stderr)
-                traceback.print_exc()
+            self._call_reporting_errors("Submitted edit", fn, *args, **kwargs)
+
+    @staticmethod
+    def _call_reporting_errors(role, fn, /, *args, **kwargs):
+        """Call fn, printing any exception so it can't stop the note thread."""
+        try:
+            fn(*args, **kwargs)
+        except Exception:
+            print("{} {!r} failed:".format(role, fn), file=sys.stderr)
+            traceback.print_exc()
+
+    def add_draw_listener(self, listener):
+        """Call listener(generator, start_time, draws) for each note sent to Csound.
+
+        The call comes right after the note is sent, normally _dispatch_ahead
+        (100 ms) before it plays. Notes discarded from the lookahead buffer
+        are never reported.
+
+          generator  — the generator that made the note (the child itself,
+                       for a child's note)
+          start_time — the note's scheduled start, in Csound score time (in
+                       the past if the note was sent late)
+          draws      — {stream key: Draw(item_index, chord_position, element)}
+                       for each Itemstream in generator.streams that fed the
+                       note. chord_position is None unless the item is a chord.
+                       element is what was drawn, as written in the stream's
+                       values ('c4', not 261.6), or the one note of a chord.
+                       Streams that are functions or constants have no entry.
+                       Shared between listeners: don't change it.
+
+        A note is drawn up to lookahead_secs before it's reported, so an edit
+        made in between can leave item_index pointing at another item, or past
+        the end of the list. Check that the stream's values still hold element
+        at item_index (and chord_position) before using them, and expect an
+        IndexError. Equal items can't be told apart this way.
+
+        Listeners run on the note thread, so they should return quickly.
+        An exception in a listener is printed and doesn't stop dispatch or
+        the other listeners.
+        Streaming mode only: batch notes are pre-baked and aren't reported.
+        Safe to call from any thread. Adding a listener twice has no effect.
+        """
+        if listener not in self._draw_listeners:
+            self._draw_listeners.append(listener)
+
+    def remove_draw_listener(self, listener):
+        """Stop calling a listener added with add_draw_listener().
+
+        Safe to call from any thread, or from the listener itself. Does
+        nothing if the listener isn't registered.
+        """
+        try:
+            self._draw_listeners.remove(listener)
+        except ValueError:
+            pass
+
+    def _report_draws(self, note):
+        """Tell every draw listener about a note that was just sent to Csound."""
+        # A copy: a listener may be added or removed while this loops.
+        for listener in list(self._draw_listeners):
+            self._call_reporting_errors("Draw listener", listener, note.generator, note.start, note.draws)
 
     def gen(self, quantize=None, generator=None, reset_streams=False):
         """Regenerate notes.
@@ -766,12 +841,9 @@ class NoteGeneratorThread(threading.Thread):
                 self.g = self._generators[0]
             # Rebuild cursor list without resetting remaining generators.
             self._rebuild_cursors_no_reset()
-            # Flush buffered notes from the removed generator. We can't
-            # identify them by instrument alone (multiple generators could
-            # share an instrument number), so flush all future notes and
-            # let remaining generators refill on the next tick.
-            score_time = self._csound_time()
-            self._buffer = deque((t, n) for t, n in self._buffer if t <= score_time)
+            # Flush the removed generator's future notes, and with them the
+            # remaining generators' (see Open Bugs in tests/todos.md).
+            self._flush_stale_buffer()
 
     def _rebuild_cursors(self):
         """Rebuild the flat cursor list and heap, resetting all cursors.
@@ -875,13 +947,13 @@ class NoteGeneratorThread(threading.Thread):
                 if note_str is None:
                     continue
                 start = float(note_str.split()[1])
-                self._buffer.append((start, note_str))
+                self._buffer.append(_BufferedNote(start, note_str, cursor, cursor.last_draws))
                 heapq.heappush(self._cursor_heap, (cursor.cur_time, idx, cursor))
 
     def _flush_stale_buffer(self):
         """Discard all buffered notes past the current score time."""
         score_time = self._csound_time()
-        self._buffer = deque((t, n) for t, n in self._buffer if t <= score_time)
+        self._buffer = deque(n for n in self._buffer if n.start <= score_time)
 
     def _fast_forward_to(self, target_time):
         """Generate and discard notes until g.cur_time reaches target_time.

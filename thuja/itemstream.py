@@ -2,6 +2,7 @@ from thuja import utils
 import builtins
 import random
 import time
+from collections import namedtuple
 
 class Notetypes:
     """Values for initialization of notetype attribute of Itemstreams
@@ -38,6 +39,12 @@ class Streammodes:
 streammodes = Streammodes()
 notetypes = Notetypes()
 
+# Where a drawn value came from: item_index is its position in the stream's values, and
+#   chord_position its position within that item if the item is a chord, else None. element is
+#   what was there when it was drawn, as written in values (the one note, for a chord): values
+#   can be edited after the draw, so compare the two before trusting the position.
+Draw = namedtuple('Draw', ['item_index', 'chord_position', 'element'])
+
 
 class Itemstream:
     """A container for streams of musical data.
@@ -53,6 +60,8 @@ class Itemstream:
         range (tuple, optional): (min, max, step), the sensible editing range for a number
             stream, for live tools. Metadata only: it doesn't change values or the notetype.
             Default None (unset).
+        last_draw (Draw): where the last value from get_next_value() came from. None until
+            the first draw.
     """
 
     def __init__(self, values=None,
@@ -93,6 +102,7 @@ class Itemstream:
         self.range = range
 
         self.current_value = None
+        self.last_draw = None
         # save seed to repeat random operations
         self.seed = seed
         self.rand = random.Random()
@@ -218,23 +228,27 @@ class Itemstream:
         read misses because the list shrank after the fit, fit again and retry; after a few
         misses in a row, let the IndexError through.
 
-        Returns (item, element): element is the chord note to play if item is a list, else item.
+        Returns (item, element, draw): element is the chord note to play if item is a list,
+        else item, and draw is the Draw saying where element was read from.
         """
         attempts = 4
         for attempt in builtins.range(attempts):
             self.fit_position()
             try:
-                item = self.values[self.index]
+                index = self.index
+                item = self.values[index]
                 if isinstance(item, list):
-                    return item, item[self.chording_index if self.is_chording else 0]
-                return item, item
+                    position = self.chording_index if self.is_chording else 0
+                    element = item[position]
+                    return item, element, Draw(index, position, element)
+                return item, item, Draw(index, None, item)
             except IndexError:
                 if attempt == attempts - 1:
                     raise
 
     def get_next_value(self):
         ret = None
-        item, element = self._read_current()
+        item, element, draw = self._read_current()
 
         # this first case is for chording. If the current item is a list (i.e. [e3, g, b] for a minor triad),
         #   this stream click forward through the list, setting is_chording to true in the process.
@@ -312,4 +326,5 @@ class Itemstream:
 
         self.note_count += 1
         self.current_value = ret
+        self.last_draw = draw
         return ret
