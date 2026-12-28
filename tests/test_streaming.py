@@ -1295,6 +1295,24 @@ class TestDrawReports(unittest.TestCase):
                          [(0.0, (0, None, first)), (0.5, (1, None, second)), (0.75, (0, None, first))])
         self.assertTrue(all(keys.rhythm not in draws for _, _, draws in reports))
 
+    def test_tuple_rhythm_applies_to_each_chord_note(self):
+        for separate_rhythm in (False, True):
+            with self.subTest(separate_rhythm=separate_rhythm):
+                g = self._voice([[220, 330], 440], rhythms=['h'])
+                if not separate_rhythm:
+                    del g.streams[keys.rhythm]
+                del g.streams[keys.amplitude]
+                g.streams['rhy|amp'] = Itemstream(
+                    mapping_keys=[keys.rhythm, keys.amplitude], mapping_lists=[['q', 'e', 'q'], [.1, .2, .3]])
+                g.streams[keys.duration] = lambda note: 2 * note.rhythm
+                t, cs = _make_streaming_thread(g)
+                reports = self._listen(t)
+                sent = _tick_through(t, cs, until=0.25)
+                self.assertEqual([start for _, start, _ in reports], [0.0, 0.0, 0.25])
+                self.assertEqual([float(msg.split()[2]) for _, msg in sent], [1.0, 0.5, 1.0])
+                self.assertEqual([draws['rhy|amp'].item_index for _, _, draws in reports], [0, 1, 2])
+                self.assertTrue(all(keys.rhythm not in draws for _, _, draws in reports))
+
     def test_stream_overridden_by_a_tuple_stream_is_not_reported(self):
         # The tuple supplies the amplitude after the amp stream drew one, so
         # only the tuple's item made the note.

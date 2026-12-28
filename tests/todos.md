@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-15 (plain stream values become Itemstreams, #64; earlier: muted flag on generators, #55; draw reports at send time, #54; edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-28 (tuple rhythms in chords, #69; earlier: plain stream values become Itemstreams, #64; earlier: muted flag on generators, #55; draw reports at send time, #54; edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -160,7 +160,8 @@ The following were gaps at the start of the `thuja-language` session and are now
 **Draw reports at send time (#54, 2026-12-15):**
 - Each sent note gives one report with its generator, scheduled start and the item index every Itemstream drew
 - Reported pitch indices look up to the frequency Csound received, in sequence, random and heap modes
-- Chord notes report the item index and chord position, and share one rhythm item
+- Chord notes report the item index and chord position, and share one dedicated rhythm item
+- Tuple rhythms in chords (#69) — with or without a dedicated rhythm stream, each note reports its tuple draw and only the last one advances time
 - A tuple stream reports under its own key; `keys.rhythm` has no entry when the tuple supplies the rhythm, and a stream whose p-field a later tuple stream overrides isn't reported
 - A chord cut short by a live edit reports only the notes that played, and the next note its own rhythm item
 - A listener can tell from the drawn `element` that an index went stale: after a list shrinks, after an insert, and after a chord note is replaced in place

@@ -260,8 +260,11 @@ class NoteGenerator:
                 note.rhythm = rhythm
             else:
                 pass
+        elif rhythm is not None:
+            # A tuple is drawn per note. Only the final note advances the clock.
+            note.rhythm = rhythm
         else:
-            # Every note of a chord lasts the rhythm item that the chord's last note will draw.
+            # Peek at the rhythm item that the chord's last note will draw.
             rhythm_item = self.streams[keys.rhythm].current_item()
             draws[keys.rhythm] = Draw(self.streams[keys.rhythm].index, None, rhythm_item)
             if isinstance(rhythm_item, list):
