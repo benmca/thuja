@@ -129,6 +129,8 @@ a.pitches('a3 c e g a4 r d')      # same as Itemstream('a3 c e g a4 r d'.split()
 a.rhythms('q s s e')
 ```
 
+If a tuple stream supplies rhythm and amplitude together, each note of a chord draws its own pair. A duration function such as `lambda note: note.rhythm * 2` sees that note's rhythm. The chord starts at one time, and only the last note's rhythm moves the clock forward. A separate rhythm stream stays in place while the tuple supplies rhythm.
+
 **After replacing a rhythm stream while following Link, call `t.update_tempos()`.** A new rhythm Itemstream starts at its constructor tempo (120 by default). It only picks up the Link BPM and `tempo_ratio` on the next Link tempo change or the next `t.update_tempos()`.
 
 ### Per-note logic: post_processes and context

@@ -4,6 +4,12 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-28 — Tuple rhythms in chords (#69)
+
+Chord members used to look for a dedicated rhythm even when a tuple supplied one. That could raise `KeyError` in the note thread or give a duration callback the wrong rhythm. Each member now uses its own tuple draw, keeping rhythm and amplitude together. The last member advances time. A dedicated rhythm is still shared across the chord when no tuple supplies rhythm.
+
+---
+
 ## 2026-12-15 — Plain stream values become Itemstreams (#64)
 
 `set_stream()` wrapped a plain value such as `80` in an Itemstream, but the constructor, `with_streams()`, `update_stream()` and `g.streams[k] = 80` stored it as it was. Anything that reads `streams` had to handle a third kind of stream, and thuja-gui leaves those off its voice cards. Now every stream is an Itemstream or a callable, however it's set.
