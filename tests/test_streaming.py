@@ -95,6 +95,16 @@ def _tick_through(t, cs, until=None, step=0.05, times=None):
 
 class TestGenerateNextNote(unittest.TestCase):
 
+    def test_line_string_builders_split_items(self):
+        g = Line().pitches('c4 d e f').rhythms('q e s')
+        self.assertEqual(g.streams[keys.frequency].values, ['c4', 'd', 'e', 'f'])
+        self.assertEqual(g.streams[keys.rhythm].values, ['q', 'e', 's'])
+
+    def test_simple_line_generates_each_string_pitch(self):
+        g = _simple_line(note_limit=4)
+        frequencies = [float(g.generate_next_note().split('\t')[4]) for _ in range(4)]
+        self.assertEqual([round(value, 2) for value in frequencies], [261.63, 293.66, 329.63, 349.23])
+
     def test_next_note_matches_batch(self):
         """generate_next_note() one at a time == generate_notes() batch."""
         g_batch = _simple_generator(note_limit=8)

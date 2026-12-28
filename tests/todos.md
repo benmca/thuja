@@ -4,7 +4,7 @@ This document tracks outstanding test coverage gaps. Items are removed as tests 
 
 **NOTE:** Priorities reflect real-world usage frequency across ~62 files in `../csound-pieces/thuja-ep/`.
 
-Last updated: 2026-12-15 (plain stream values become Itemstreams, #64; earlier: muted flag on generators, #55; draw reports at send time, #54; edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
+Last updated: 2026-12-28 (whitespace-delimited Itemstream strings, #57; plain stream values become Itemstreams, #64; earlier: muted flag on generators, #55; draw reports at send time, #54; edit queue on NoteGeneratorThread, #53; Itemstream survives a shrinking list, #52; earlier: generator name and Itemstream range, #51)
 
 ---
 
@@ -185,6 +185,10 @@ The following were gaps at the start of the `thuja-language` session and are now
 - A generator built from plain values gives the same notes as before the change
 
 ---
+
+**Issue #57 — whitespace-delimited Itemstream strings:**
+- A non-empty string splits on whitespace in `Itemstream` and in the `Line` pitch/rhythm builders.
+- Empty and whitespace-only strings remain one item, while lists and scalar values keep their existing behavior.
 
 ## Outstanding Gaps
 

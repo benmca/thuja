@@ -5,6 +5,14 @@ import numpy as np
 
 
 class TestItemstreams(unittest.TestCase):
+    def test_whitespace_delimited_strings(self):
+        self.assertEqual(Itemstream('red  green\tblue').values, ['red', 'green', 'blue'])
+        self.assertEqual(Itemstream('').values, [''])
+        self.assertEqual(Itemstream('  ').values, ['  '])
+        self.assertIsNone(Itemstream(None).values[0])
+        values = ['red green']
+        self.assertIs(Itemstream(values).values, values)
+
     def test_mappings(self):
         rhythms = 'h h w h h h'.split()
         indexes = [.769, 1.95, 3.175, 5.54, 6.67, 8.0]
