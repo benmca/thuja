@@ -78,9 +78,9 @@ class Itemstream:
         # 2025.03.23: todo resolve this with calls to ItemStream ctor.
 
         # if string, assume it's space-delimited items when creating item-streams
-        if values and isinstance(values, str):
+        if isinstance(values, str) and values.strip():
             self.values = values.split()
-        if values and isinstance(values, list):
+        elif values and isinstance(values, list):
             self.values = values
         else:
             # assume this is an atomic item - single item stream.

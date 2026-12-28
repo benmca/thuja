@@ -4,6 +4,19 @@ This file tracks significant changes, decisions, and context behind work done on
 
 ---
 
+## 2026-12-28 — Whitespace-delimited Itemstream strings (#57)
+
+`Itemstream` now splits a non-empty string on whitespace as its constructor documentation describes. A second independent type check previously wrapped the split list as one item, so strings such as `c4 e g` never advanced through the intended values. `Line.pitches()` and `Line.rhythms()` now work with the same direct string form.
+
+Decisions:
+- Empty and whitespace-only strings remain atomic values, preserving their existing constructor behavior.
+- Lists and scalar values are unchanged.
+- Existing code that intentionally used a multiword string as one item should pass a one-element list instead.
+
+Tests: 3 new regressions cover direct string splitting, the pitch/rhythm builders and the streaming line helper.
+
+---
+
 ## 2026-12-15 — Plain stream values become Itemstreams (#64)
 
 `set_stream()` wrapped a plain value such as `80` in an Itemstream, but the constructor, `with_streams()`, `update_stream()` and `g.streams[k] = 80` stored it as it was. Anything that reads `streams` had to handle a third kind of stream, and thuja-gui leaves those off its voice cards. Now every stream is an Itemstream or a callable, however it's set.

@@ -122,10 +122,10 @@ All of these assume streaming mode (`streaming=True`), which every Link-era piec
 
 The short mutators (`pitches`, `rhythms`, `amps`, `pan`, `durs`, `pct`, `dist`, `index`, `instr`, `tempo`) and the `with_*` builders do the same thing. The short forms read better in a live set, and all of them return `self`, so they chain: `b.pan(10).amps(.2)`.
 
-`pitches()` and `rhythms()` also take a plain string or list and set the notetype for you, which is the fastest form to type in a set:
+`Itemstream`, `pitches()`, `rhythms()` and the `with_*` builders split non-empty strings on whitespace. Empty and whitespace-only strings passed to `Itemstream` stay as one item. The shorthand methods also set the notetype for you, which is the fastest form to type in a set:
 
 ```python
-a.pitches('a3 c e g a4 r d')      # same as Itemstream('a3 c e g a4 r d'.split(), notetype=notetypes.pitch)
+a.pitches('a3 c e g a4 r d')      # same as Itemstream('a3 c e g a4 r d', notetype=notetypes.pitch)
 a.rhythms('q s s e')
 ```
 
